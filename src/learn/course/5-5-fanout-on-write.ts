@@ -24,13 +24,18 @@ const drainS = (run: RunData) => {
   return w ? w.t - end : Infinity;
 };
 
-/** Every message on the fan-out queue is done: none expired or failed (a missing queue fails). */
+/** Fan-out work completes cleanly: no failed/expired messages, empty queue at end, and <=0.05% boundary gap. */
 const everyMessageDone: Goal = {
-  text: tx('Every fan-out message finishes: none expired or failed'),
+  text: tx('Fan-out work completes cleanly: no failed or expired messages and at most 0.05% still in flight at the end'),
   check: (run) => {
-    const q = run.result.nodes.fanout as { asyncFail?: number } | undefined;
+    const q = run.result.nodes.fanout as { arrivals?: number; asyncOk?: number; asyncFail?: number; dlq?: number; queueDepthEnd?: number } | undefined;
     if (!q || !run.design.nodes.some((n) => n.id === 'fanout')) return { ok: false, value: '—' };
-    return { ok: (q.asyncFail ?? 0) === 0, value: t('{n} not done', { n: q.asyncFail ?? 0 }) };
+    const arr = q.arrivals ?? 0;
+    const unfinished = Math.max(0, arr - ((q.asyncOk ?? 0) + (q.dlq ?? 0)));
+    const fail = q.asyncFail ?? 0;
+    const endDepth = q.queueDepthEnd ?? 0;
+    const ok = arr > 0 && fail === 0 && endDepth === 0 && unfinished / arr <= 0.0005;
+    return { ok, value: t('{u} unfinished ({f} failed/expired)', { u: unfinished, f: fail }) };
   },
 };
 
@@ -143,9 +148,9 @@ const fanoutOnWrite: Lesson = {
     {
       id: 'timeline-fanout/keep-up',
       title: tx('Keep timelines fresh during the event'),
-      text: tx('During the 4× spike, keep background fan-out p99 under 1,500 ms so followers see posts within about a second and a half.\n\nKeep users’ p99 under 100 ms, error rate under 1%, the Timeline cache hit ratio unchanged, and use at most 28 worker slots in total (instances × concurrency).'),
+      text: tx('Across the whole run (including the 4× spike), keep background fan-out p99 under 1,500 ms so followers see posts within about a second and a half.\n\nKeep users’ p99 under 100 ms, error rate under 1%, the Timeline cache hit ratio unchanged, and use at most 28 worker slots in total (instances × concurrency).'),
       goals: [
-        { text: tx('Async p99 (queued to done) under 1,500 ms'), check: (run) => ({ ok: asyncP99(run) < 1500, value: ms(asyncP99(run)) }) },
+        { text: tx('Async p99 (queued to done, whole run) under 1,500 ms'), check: (run) => ({ ok: asyncP99(run) < 1500, value: ms(asyncP99(run)) }) },
         slotsAtMost('fanout', 28, tx('Worker slots (instances × concurrency) ≤ 28'), tx('Fan-out queue')),
         p99Under(100, tx('p99 of successful requests under 100 ms')),
         failUnder1,

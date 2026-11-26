@@ -44,24 +44,29 @@ const periodicTraffic: Lesson = {
       plain: tx('A brief freeze when a server’s memory cleaner (garbage collector) stops all request work on that instance until cleanup finishes.'),
       example: tx('A cashier closing their lane for 2 minutes to empty the cash drawer—anyone already in line waits until they reopen.'),
     },
+    {
+      term: tx('Cron jitter'),
+      plain: tx('Staggering each scheduled task’s start time by a random offset so jobs spread out over a wider window instead of firing in the exact same second.'),
+      example: tx('Telling office workers to arrive within a 10-minute window instead of everyone swiping into the elevator at 9:00:00 AM.'),
+    },
   ],
   learn: [
     tx('Why daily peaks, not 24-hour averages, decide how much capacity you need'),
     tx('How synchronized cron jobs multiply onto daily peaks and overflow queues'),
-    tx('How cron jitter spreads the same work over seconds to eliminate errors'),
-    tx('How stop-the-world GC pauses show up in tail latency (p99) even when utilization looks low'),
+    tx('How cron jitter dilutes extra arrival rate across seconds to eliminate errors'),
+    tx('How stop-the-world GC pauses lift tail latency (p99) even when queue wait looks tiny'),
   ],
   learnAt: [2, 2, 5, 6],
   recap: [
     tx('Size capacity for the daily peak plus headroom, never the daily average.'),
-    tx('Add jitter to scheduled jobs so clients do not fire in the exact same second—it cuts peak load without needing extra servers.'),
+    tx('Add cron jitter so scheduled clients stagger their start times—it dilutes peak arrival rate without needing extra servers.'),
     tx('Staggered GC pauses and least-connections load balancing soften tail latency, though in-flight requests still wait through a pause.'),
   ],
   questions: [
     {
       id: 'cron-fail',
       topic: 'capacity',
-      text: tx('Over the full 4-minute run, the 5 API servers are only busy about 42% of the time on average. What share of all user requests still fail?'),
+      text: tx('Over the full 4-minute run, the 5 API servers stay well under half busy on average. What share of all user requests still fail?'),
       options: [
         { id: 'none', text: tx('Almost none (under 0.5%)') },
         { id: 'some', text: tx('A few percent (0.5% to 10%)') },
@@ -78,12 +83,12 @@ const periodicTraffic: Lesson = {
           p: pct(run.result.nodes.api?.peakUtilization ?? 0),
         }),
       calc: [
-        tx('5 API servers × 8 slots = 40 slots; ~25 ms hold time per request → ~1,600 requests/s max'),
-        tx('Daily peak: 600/s × 1.5 = 900/s (fits easily)'),
-        tx('Cron burst at the daily peak: 600/s × 1.5 × 6 = 5,400/s for 1 s → overflows the 500-slot total queue cap'),
+        tx('5 API servers × 8 slots = 40 slots; ~25 ms hold time per request → ~1,600 requests/s ceiling (simplified estimate)'),
+        tx('Configured daily peak arrival rate: 600/s × 1.5 = 900/s (fits easily)'),
+        tx('Configured cron arrival rate at the daily peak: 600/s × 1.5 × 6 = 5,400/s for 1 s → overflows the 500-slot total queue cap'),
       ],
       explain: tx(
-        'Average utilization hides sharp, short bursts. Between scheduled jobs, the 5 API servers handle the 300–900/s daily cycle with room to spare.\n\nAt seconds 30 and 150, however, the cron burst (6×) lands right on top of the daily peak (1.5×), pushing traffic to 5,400 requests/s for 1 second—more than three times the API servers’ ~1,600/s ceiling. Each server’s 100-request queue fills up immediately and rejects the rest. Even though each burst lasts only 1 second, those two peak bursts drop roughly 4% of the entire run’s requests.',
+        'Average utilization hides sharp, short bursts. Between scheduled jobs, the 5 API servers handle the 300–900/s daily cycle with room to spare.\n\nAt seconds 30 and 150, however, the cron burst (6×) lands right on top of the daily peak (1.5×), pushing the configured arrival rate to 5,400 requests/s for 1 second—more than three times the API servers’ ~1,600/s ceiling. Each server’s 100-request queue fills up immediately and rejects the rest, dropping a few percent of the whole run’s requests (see Measured above).',
       ),
       look: { panel: 'bottom' },
       explainFor: {
@@ -95,7 +100,7 @@ const periodicTraffic: Lesson = {
       id: 'cron-jitter-p99',
       topic: 'queueing',
       scenario: 'cron-jitter',
-      text: tx('Now switch to the “Cron with jitter” scenario: the exact same cron requests spread over 10 seconds (jitter 9 s) instead of 1 second. What happens to failed requests?'),
+      text: tx('Now add cron jitter: stagger each scheduled task’s start time across a 9-second random window—like telling commuters to arrive over 10 minutes instead of all at 9:00:00 AM. In the “Cron with jitter” scenario, the extra cron arrival rate spreads over 10 seconds instead of 1 second. What happens to failed requests?'),
       options: [
         { id: 'zero', text: tx('None fail (0%)') },
         { id: 'few', text: tx('Fewer fail, but still between 0.1% and 2%') },
@@ -107,12 +112,12 @@ const periodicTraffic: Lesson = {
       },
       measured: (run) => t('{e} failed, p99 {p}', { e: pct(failShareOf(run)), p: ms(run.result.summary.latencyMs.p99) }),
       calc: [
-        tx('Unjittered: 1 s burst at 6× adds 5 s worth of baseline traffic in 1 s → peak 6×'),
-        tx('With 9 s jitter: same 5 s worth of extra traffic spread over 1 + 9 = 10 s → peak 1 + (6 − 1) × 1 ÷ 10 = 1.5×'),
-        tx('At the daily peak (1.5×): 600/s × 1.5 × 1.5 = 1,350/s (below the ~1,600/s ceiling)'),
+        tx('Without jitter: a 1 s burst at 6× adds 5× extra arrival rate for 1 s → configured cron multiplier 6×'),
+        tx('With 9 s jitter: that extra arrival rate is diluted over 1 + 9 = 10 s → configured multiplier 1 + (6 − 1) × 1 ÷ 10 = 1.5×'),
+        tx('Configured arrival rate at the daily peak (1.5×): 600/s × 1.5 × 1.5 = 1,350/s (below the ~1,600/s ceiling)'),
       ],
       explain: tx(
-        'Jitter does not reduce the total number of requests—the run still sends about 157,000 requests.\n\nInstead, spreading the scheduled job over 10 seconds cuts the cron multiplier from 6× down to 1.5×. Even when that lands on the 1.5× daily peak, total traffic reaches only 1,350 requests/s, which stays below the API servers’ ~1,600/s ceiling. Queues barely grow, and 0% of requests fail.',
+        'Cron jitter does not cut the expected total traffic—each run generates roughly the same expected volume of requests.\n\nInstead, staggering start times dilutes the extra cron arrival rate over 10 seconds, dropping the configured cron multiplier from 6× down to 1.5×. Even on top of the 1.5× daily peak, the configured arrival rate reaches only 1,350 requests/s, staying below the API servers’ ~1,600/s ceiling so queues barely grow and 0% of requests fail.',
       ),
       look: { panel: 'bottom' },
       explainFor: {
@@ -124,16 +129,15 @@ const periodicTraffic: Lesson = {
       id: 'gc-latency',
       topic: 'queueing',
       scenario: 'cron-jitter',
-      text: tx('With cron jitter, 0% of requests fail and average API wait time is under 1 ms. Yet p99 latency is still around 185 ms—even though a normal request takes ~25 ms. Why?'),
+      text: tx('In “Cron with jitter”, 0% of requests fail and average API queue wait stays tiny—yet each API instance still runs a 120 ms GC pause every 2 seconds (6% of the time). Where does overall p99 latency land?'),
       options: [
-        { id: 'db', text: tx('Postgres is overloaded by the daily peak') },
-        { id: 'gc', text: tx('Periodic 120 ms GC pauses freeze an API server and delay requests in flight') },
-        { id: 'cron', text: tx('The 10-second cron still fills the API queues') },
+        { id: 'low', text: tx('Under 150 ms (close to a pause-free run)') },
+        { id: 'mid', text: tx('150 to 250 ms (lifted by requests caught in a GC pause)') },
+        { id: 'high', text: tx('Over 250 ms (queues are still backing up)') },
       ],
       answer: (run) => {
-        const dbPeak = run.result.nodes.db?.peakUtilization ?? 0;
-        const apiWait = run.result.nodes.api?.waitMs ?? 0;
-        return dbPeak > 0.7 ? 'db' : apiWait > 5 ? 'cron' : 'gc';
+        const p = run.result.summary.latencyMs.p99;
+        return p < 150 ? 'low' : p <= 250 ? 'mid' : 'high';
       },
       measured: (run) =>
         t('p99 {p}, average API wait {w}, Postgres peak {db}', {
@@ -142,12 +146,12 @@ const periodicTraffic: Lesson = {
           db: pct(run.result.nodes.db?.peakUtilization ?? 0),
         }),
       explain: tx(
-        'Each API instance runs a 120 ms stop-the-world garbage collection (GC) pause every 2 seconds (about 6% of the time). The 5 instances stagger their pauses so they do not freeze together, and the load balancer routes new work around busy instances.\n\nHowever, any request already running on an instance when its GC pause begins freezes until the 120 ms cleanup finishes. That 120 ms delay shows up directly in the tail (p99), even when average utilization and queue wait times look tiny.',
+        'Each API instance runs a 120 ms stop-the-world garbage collection (GC) pause every 2 seconds (about 6% of the time). The 5 instances stagger their pauses so they do not freeze together, and least-connections load balancing steers new requests away from busy instances.\n\nHowever, any request already running on an instance when its GC pause begins stalls until the cleanup finishes. That lifts overall p99 latency above a pause-free run (compare with removing the GC pause event in the next step), even when average utilization and queue wait look tiny.',
       ),
       look: { node: 'api' },
       explainFor: {
-        db: tx('Postgres is overloaded at the peak, pushing up wait times across the board.'),
-        cron: tx('The API queues are filling up during the burst, adding queueing delay to p99.'),
+        low: tx('Without the periodic GC pauses (or with faster processing), overall p99 stays under 150 ms because nothing freezes in-flight requests.'),
+        high: tx('Queues or severe slowdowns pushed overall p99 above 250 ms.'),
       },
     },
   ],
@@ -188,9 +192,17 @@ const periodicTraffic: Lesson = {
     { kind: 'run', title: tx('Run cron with jitter'), scenario: 'cron-jitter', look: { panel: 'bottom' }, show: ['failRate', 'p99', 'p50', 'busiest'] },
     {
       kind: 'try',
+      title: tx('Compare without GC pauses'),
+      scenario: 'cron-jitter',
+      text: tx('Open the Scenario tab, delete the “Pause (GC)” event on the API server, and run again.\n\nHow much does p99 latency drop when the periodic 120 ms pauses are gone?'),
+      look: { tab: 'scenario', panel: 'bottom' },
+      show: ['p99', 'p50', 'failRate'],
+    },
+    {
+      kind: 'try',
       title: tx('Round-robin vs least-connections'),
       scenario: 'cron-jitter',
-      text: tx('Switch the Load Balancer’s “Distribution policy” from Least connections to Round robin and run again.\n\nWith periodic 120 ms GC pauses on the API servers, what happens to p99 latency when the load balancer stops avoiding instances that are backed up?'),
+      text: tx('Re-enable or reload “Cron with jitter”, then switch the Load Balancer’s “Distribution policy” from Least connections to Round robin and run again.\n\nWith periodic 120 ms GC pauses on the API servers, what happens to p99 latency when the load balancer stops avoiding instances that are backed up?'),
       patch: [{ node: 'lb', params: { policy: 'round_robin' } }],
       look: { node: 'lb' },
       show: ['p99', 'p50', 'busiestInstance'],

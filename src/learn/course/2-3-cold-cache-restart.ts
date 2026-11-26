@@ -71,12 +71,12 @@ const lesson: Lesson = {
           h2: pct(hitAt(run, 45)),
           h0: pct(hitAt(run, 25)),
         }),
-      explain: tx('When memcache goes down at second 25, its in-memory LRU cache is wiped clean. When it comes back up at second 30, it holds zero keys.\n\nEvery key must miss once and be fetched from PostgreSQL before Django writes it back to memcache. Because there are 100,000 keys (even with popular ones skewed), the hit ratio starts around 32% at second 31 and takes over 15 seconds to warm back up toward its pre-outage level.'),
+      explain: tx('When memcache goes down at second 25, its in-memory LRU cache is wiped clean. When it comes back up at second 30, it holds zero keys.\n\nEvery key must miss once and be fetched from PostgreSQL before Django writes it back to memcache. Across 100,000 keys (even with popular ones skewed), the hit ratio starts low right after restart and climbs gradually toward its pre-outage level over the following seconds (see Measured above).'),
     },
     {
       id: 'pg-peak',
       topic: 'queueing',
-      text: tx('Over the full 60-second run, PostgreSQL is about 40% busy on average. What happens to user p99 latency because of the 5-second cache outage and warm-up?'),
+      text: tx('Over the full 60-second run, PostgreSQL’s average utilization stays moderate (under half busy). What happens to user p99 latency because of the 5-second cache outage and warm-up?'),
       options: [
         { id: 'normal', text: tx('Stays under 100 ms') },
         { id: 'moderate', text: tx('Rises to 100 to 300 ms') },
@@ -87,17 +87,18 @@ const lesson: Lesson = {
         return p < 100 ? 'normal' : p <= 300 ? 'moderate' : 'high';
       },
       measured: (run) =>
-        t('p99 {p}; PostgreSQL {u} busy on average, {pk} at the peak', {
+        t('p99 {p}; PostgreSQL {u} busy on average, {pk} at the peak; Django peak queue {q}', {
           p: ms(run.result.summary.latencyMs.p99),
           u: pct(pg(run)?.utilization ?? 0),
           pk: pct(pg(run)?.peakUtilization ?? 0),
+          q: Math.round(run.result.nodes.django?.peakQueue ?? 0),
         }),
       calc: [
-        tx('Before outage: ~70% hit ratio → ~950 req/s reach PostgreSQL'),
-        tx('During outage: 0% hit ratio → 2,850 reads/s + 150 writes/s = 3,000 req/s'),
-        tx('Replica read ceiling: 2 replicas × 8 connections ÷ 6 ms ≈ 2,667 reads/s (< 2,850 reads/s)'),
+        tx('Before outage: high hit ratio → only a fraction of reads reach PostgreSQL'),
+        tx('During outage (configured rate): 0% hit ratio → 2,850 reads/s + 150 writes/s = 3,000 req/s'),
+        tx('Replica read ceiling (simplified estimate): 2 replicas × 8 connections ÷ 6 ms ≈ 2,667 reads/s (< 2,850 reads/s)'),
       ],
-      explain: tx('During the 5-second outage and the first seconds of warm-up, read misses exceed the 2 read replicas’ ~2,667 reads/s ceiling.\n\nPostgreSQL hits 100% peak utilization and builds a queue. Because Django holds a thread slot while waiting on PostgreSQL, Django’s own slots fill up and queue over 1,300 requests. That pushes p99 latency to ~600 ms even though the 60-second average utilization looks calm (~40%).'),
+      explain: tx('During the 5-second outage and the first seconds of warm-up, read misses exceed the 2 read replicas’ ~2,667 reads/s ceiling.\n\nPostgreSQL saturates and builds a queue. Because Django holds a slot while waiting on PostgreSQL, Django’s own slots fill up and queue requests behind it. That drives p99 latency well above 300 ms (see Measured above) even though the 60-second average utilization looks calm.'),
       explainFor: {
         normal: tx('User p99 stays under 100 ms because PostgreSQL has enough read capacity to absorb the miss flood without queueing.'),
         moderate: tx('User p99 rises moderately because PostgreSQL queues briefly during the peak miss flood without backing up Django for long.'),

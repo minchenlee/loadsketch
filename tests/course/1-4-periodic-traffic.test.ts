@@ -22,13 +22,14 @@ describe('lesson 1.4 (periodic traffic): questions', () => {
     expect(passed(base)).toEqual([]);
   }, SLOW);
 
-  it('on cron-jitter: 0% fail, and p99 is still elevated by GC pauses even with tiny queue wait', () => {
+  it('on cron-jitter: 0% fail, and p99 is lifted by GC pauses (removing pause flips gc-latency from mid to low)', () => {
     const j = jitter();
     expect(failShareOf(j)).toBe(0);
     expect(question('cron-jitter-p99').answer(j)).toBe('zero');
-    expect(question('gc-latency').answer(j)).toBe('gc');
+    expect(question('gc-latency').answer(j)).toBe('mid');
     const noGc = jitter(setScenario('no-gc', (s) => { s.events = (s.events ?? []).filter((e) => e.type !== 'pause'); }));
     expect(j.result.summary.latencyMs.p99).toBeGreaterThan(noGc.result.summary.latencyMs.p99 + 20);
+    expect(question('gc-latency').answer(noGc)).toBe('low');
   }, SLOW);
 
   it('try steps: bigger queue on daily-cycle hurts p99; round-robin on cron-jitter worsens p99', () => {

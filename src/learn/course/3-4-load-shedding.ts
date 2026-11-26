@@ -3,6 +3,14 @@ import { t, tx } from '../../i18n/index.ts';
 import { noMoreCapacity, type Goal, type Lesson } from '../lesson.ts';
 import { errorsUnder, p99Under, pct } from '../lessonKit.ts';
 import { clientFailShare } from '../lessonKit2.ts';
+import type { RunData } from '../metrics.ts';
+
+/** Share of Crawler bot (batch) requests rejected specifically by priority load shedding (`shed`). */
+const botShedShare = (run: RunData): number => {
+  const bots = run.result.nodes.bots;
+  const shed = run.result.summary.fail.shed ?? 0;
+  return bots && bots.arrivals > 0 ? Math.min(1, shed / bots.arrivals) : 0;
+};
 
 const clientUnder = (client: string, limit: number, text: string): Goal => ({
   text,
@@ -10,7 +18,7 @@ const clientUnder = (client: string, limit: number, text: string): Goal => ({
 });
 
 const INTRO = tx(
-  'Not every request hitting your site is worth the same. A shopper paying at checkout makes you money, while a background crawler bot can wait and try again later.\n\nWhen a sudden traffic spike pushes a server past its capacity, treating every request equally hurts everyone. Instead, you can tag each traffic source with a priority class: critical (checkout), normal (browsing), or batch (crawlers and background jobs).\n\nPriority load shedding watches each server’s queue. Once the queue reaches a set fraction of its limit (the shed threshold), the server turns away new batch requests immediately while letting normal and critical requests keep entering.\n\nIn this design, Checkout (critical), Browse (normal), and Crawler bot (batch) share 2 API servers with 10 slots each and a 300-request queue. The shed threshold is 0.2 (20% full, or 60 queued requests). From second 20 to 35, traffic triples from 600 to 1,800 requests/s. Guess who fails and who stays fast, then press Run.',
+  'Not every request hitting your site is worth the same. A shopper paying at checkout makes you money, while a background crawler bot can wait and try again later.\n\nWhen a sudden traffic spike pushes a server past its capacity, treating every request equally hurts everyone. Instead, you can tag each traffic source with a priority class: critical (checkout), normal (browsing), or batch (crawlers and background jobs).\n\nIn this example’s priority load shedding, when all slots on an API instance are busy, the shed threshold is enabled, and its queue reaches that fraction of its limit, the instance immediately rejects new batch requests with “shed” while letting normal and critical requests keep entering.\n\nHere, Checkout (critical), Browse (normal), and Crawler bot (batch) share 2 API servers with 10 slots each and a 300-request queue. The shed threshold is 0.2 (20% full, or 60 queued requests). From second 20 to 35, traffic triples from 600 to 1,800 requests/s. Guess who fails and who stays fast, then press Run.',
 );
 
 const loadShedding: Lesson = {
@@ -77,11 +85,15 @@ const loadShedding: Lesson = {
         { id: 'most', text: tx('Over 60%') },
       ],
       answer: (run) => {
-        const b = clientFailShare(run, 'bots');
+        const b = botShedShare(run);
         return b < 0.2 ? 'few' : b <= 0.6 ? 'half' : 'most';
       },
-      measured: (run) => t('{b} of Crawler bot requests failed', { b: pct(clientFailShare(run, 'bots')) }),
-      explain: tx('During the 45 calm seconds, the API servers easily keep up, so the queue stays short and no bot requests are shed. During the 15-second spike, almost every bot request arrives while the queue is above 20% and gets shed right away.\n\nRoughly half of all bot requests in the run are shed, absorbing the entire overload so shoppers are unaffected.'),
+      measured: (run) =>
+        t('{s} of Crawler bot requests shed ({f} total bot failures)', {
+          s: pct(botShedShare(run)),
+          f: pct(clientFailShare(run, 'bots')),
+        }),
+      explain: tx('During the 45 calm seconds, the API servers easily keep up, so the queue stays short and no bot requests are shed. During the 15-second spike, almost every bot request arrives while all slots are busy and the queue is at or above 20%, so it gets rejected with “shed” right away.\n\nRoughly half of all bot requests in the run are shed, absorbing the overload so shoppers are unaffected. If priority shedding is turned off, 0% are shed—instead, queue-full rejections hit Checkout, Browse, and bots alike.'),
       calc: [
         tx('Calm 45 s: 200 bot requests/s × 45 s = 9,000 (none shed)'),
         tx('Spike 15 s: 600 bot requests/s × 15 s = 9,000 (almost all shed)'),

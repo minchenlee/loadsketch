@@ -56,7 +56,7 @@ const lesson: Lesson = {
   learnAt: [2, 3, 4, 5],
   recap: [
     tx('Serverless functions scale environments automatically, which can flood a downstream database with more concurrent queries than its connection limit allows.'),
-    tx('Provisioned concurrency eliminates cold starts, but it does not reduce database load or queueing.'),
+    tx('Provisioned concurrency saves cold starts for requests that land on a pre-warmed environment, but it does not reduce database load or queueing.'),
     tx('Capping function concurrency protects the database by trading 429 throttles for low latency; scaling database connections or read replicas handles the spike without errors.'),
   ],
   terms: [
@@ -67,8 +67,8 @@ const lesson: Lesson = {
     },
     {
       term: tx('Provisioned concurrency'),
-      plain: tx('Pre-started serverless environments kept warm from the start so incoming requests never wait for a cold start.'),
-      example: tx('Keeping several pre-heated ovens ready before the lunch rush so the first orders cook right away.'),
+      plain: tx('Pre-started serverless environments kept warm from the start so requests served by those warm environments skip cold starts (traffic above the provisioned pool can still trigger cold starts).'),
+      example: tx('Keeping several pre-heated ovens ready before the lunch rush so early orders cook right away while any overflow still waits for a cold oven to heat up.'),
     },
     {
       term: tx('Connection limit'),
@@ -111,11 +111,11 @@ const lesson: Lesson = {
     {
       id: 'fn-throttles',
       topic: 'queueing',
-      text: tx('During the spike, what share of requests does the Orders function reject (HTTP 429 throttles) because it ran out of concurrency or scaling rate?'),
+      text: tx('Across the whole 60-second run (including the 3× spike), what share of requests does the Orders function reject (HTTP 429 throttles) because it ran out of concurrency or scaling rate?'),
       options: [
         { id: 'none', text: tx('None: the function scales fast enough to accept every request') },
-        { id: 'some', text: tx('A small share (up to 10%) during the jump') },
-        { id: 'many', text: tx('More than 10% because of cold starts') },
+        { id: 'some', text: tx('A small share (up to 10%) of the run') },
+        { id: 'many', text: tx('More than 10% of the run') },
       ],
       answer: (run) => {
         const th = fnNode(run)?.function?.throttles ?? 0;
@@ -123,10 +123,15 @@ const lesson: Lesson = {
         const share = off > 0 ? th / off : 0;
         return th === 0 ? 'none' : share <= 0.1 ? 'some' : 'many';
       },
-      measured: (run) => t('{n} requests throttled (429); {c} cold starts', { n: fnNode(run)?.function?.throttles ?? 0, c: fnNode(run)?.function?.coldStarts ?? 0 }),
+      measured: (run) =>
+        t('{n} requests throttled (429); {c} cold starts; peak {e} live environments', {
+          n: fnNode(run)?.function?.throttles ?? 0,
+          c: fnNode(run)?.function?.coldStarts ?? 0,
+          e: fnNode(run)?.function?.peakEnvs ?? 0,
+        }),
       look: { node: 'fn' },
       explain: tx(
-        'The Orders function rejects zero requests. Its concurrency limit is 1000 and its scaling rate allows 1000 new environments every 10 seconds.\n\nDuring the spike, it only needs around 240 environments at once (including environments started during warm-up and new ones launched for the spike). Cold starts add 400 ms to the few requests that launch a new environment, but nothing gets throttled.',
+        'The Orders function rejects zero requests across the run. Its concurrency limit is 1000 and its scaling rate allows 1000 new environments every 10 seconds.\n\nNotice that the peak live environment count (see Measured above) includes busy, booting, and idle-warm environments staying alive—still well below the 1000 cap. Cold starts add 400 ms to the few requests that launch a new environment, while nothing gets throttled.',
       ),
       explainFor: {
         some: tx('Some requests were throttled with 429 because the concurrency limit or scaling rate is lower than the spike needed.'),
@@ -162,7 +167,7 @@ const lesson: Lesson = {
     {
       kind: 'try',
       title: tx('Pre-warm with provisioned concurrency'),
-      text: tx('Set “Provisioned environments” on the Orders function to 300 so every environment is warm before the spike, then run again. Cold starts drop to 0—do Postgres peak utilization and p99 latency improve?'),
+      text: tx('Set “Provisioned environments” on the Orders function to 300 (enough to keep a warm environment ready for this experiment’s spike), then run again. Do cold starts drop to 0 in this run, and do Postgres peak utilization and p99 latency improve?'),
       patch: [{ node: 'fn', params: { provisioned: 300 } }],
       look: { node: 'db' },
       show: ['p99', 'failRate', 'util:db'],

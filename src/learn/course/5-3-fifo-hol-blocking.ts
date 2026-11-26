@@ -51,7 +51,7 @@ const fifoHolBlocking: Lesson = {
     {
       id: 'async-p99',
       topic: 'queueing',
-      text: tx('Only 0.1% of messages (1 in 1,000) are poison messages that fail every time. Each poison message retries 5 times with a 10 s visibility timeout before moving to the DLQ. What happens to async p99 (queued to done)?'),
+      text: tx('Only 0.1% of messages (1 in 1,000) are poison messages that fail every time. Each poison message fails 5 deliveries (1 initial try plus 4 retries) with a 10 s visibility timeout before moving to the DLQ. What happens to async p99 (queued to done)?'),
       options: [
         { id: 'fast', text: tx('Under 1 second: 99.9% of messages are healthy') },
         { id: 'seconds', text: tx('A few seconds (1 to 15 seconds)') },
@@ -61,12 +61,12 @@ const fifoHolBlocking: Lesson = {
         const p = asyncP99(run);
         return p < 1000 ? 'fast' : p <= 15000 ? 'seconds' : 'huge';
       },
-      measured: (run) => t('Async p99: {v} ({h} messages waited behind their group)', { v: ms(asyncP99(run)), h: Math.round(holBlocked(run)) }),
-      explain: tx('In a FIFO queue, only one message per group can run at a time. When a poison message fails, it stays hidden for the 10 s visibility timeout, comes back, and fails again—5 tries total before moving to the DLQ.\n\nFor those ~50 seconds, its entire group is frozen. With only 8 groups across 1,000 accounts (and popular accounts getting most of the traffic), tens of thousands of healthy messages wait behind a single stuck poison message.'),
+      measured: (run) => t('Async p99: {v} ({h} messages waited behind their group across the run)', { v: ms(asyncP99(run)), h: Math.round(holBlocked(run)) }),
+      explain: tx('In a FIFO queue, only one message per group can run at a time. When a poison message fails its first delivery, it stays hidden for the 10 s visibility timeout and comes back up to 4 more times—5 deliveries total before moving to the DLQ.\n\nA single poison message can freeze its group for roughly 50 seconds (simplified estimate). With only 8 groups across 1,000 accounts (and popular accounts getting most of the traffic), multiple poison messages across the run stall thousands of healthy messages behind them and push async p99 even higher (see Measured above).'),
       calc: [
-        tx('Poison message lifetime: 5 tries × 10 s visibility timeout = 50 s'),
+        tx('Single poison message lifetime (simplified estimate): 5 deliveries (1 initial + 4 retries) × 10 s visibility timeout ≈ 50 s'),
         tx('With 8 groups: each poison message blocks roughly 1/8 of accounts (or more for hot accounts)'),
-        tx('At 200 messages/s, blocking 1/8 of traffic for 50 s stalls ~1,250+ messages per poison hit'),
+        tx('Back-to-back poison hits in the same group stack wait times beyond 50 s (see Measured async p99 above)'),
       ],
       look: { node: 'q' },
       explainFor: {
@@ -96,8 +96,8 @@ const fifoHolBlocking: Lesson = {
   terms: [
     {
       term: tx('FIFO (first in, first out)'),
-      plain: tx('A queue rule that delivers messages in the exact order they arrived, rather than out of order.'),
-      example: tx('A single-lane drive-through where cars are served strictly in the order they pulled in.'),
+      plain: tx('A queue rule that preserves arrival order; in this example’s grouped FIFO queue, order is guaranteed within each message group while different groups run in parallel.'),
+      example: tx('A single-lane drive-through where cars in the same lane are served strictly in the order they pulled in.'),
     },
     {
       term: tx('Message group'),
@@ -142,7 +142,7 @@ const fifoHolBlocking: Lesson = {
     {
       kind: 'try',
       title: tx('Fail poison messages faster'),
-      text: tx('Set “Message groups” back to 8, lower “Visibility timeout” to 2000 ms (2 s), and lower “Max receive count (DLQ)” to 2 so poison messages reach the DLQ in ~4 s instead of ~50 s. Run again.\n\nHow much does async p99 drop compared with the 50 s baseline? Why is it still a few seconds with only 8 groups?'),
+      text: tx('Set “Message groups” back to 8, lower “Visibility timeout” to 2000 ms (2 s), and lower “Max receive count (DLQ)” to 2 so each poison message reaches the DLQ in ~4 s instead of ~50 s. Run again.\n\nHow much does async p99 drop compared with the baseline run above? Why is it still a few seconds with only 8 groups?'),
       patch: [{ node: 'q', params: { groups: 8, visibilityTimeoutMs: 2000, maxReceives: 2 } }],
       look: { node: 'q' },
       show: ['asyncP99', 'queuePeak', 'dlq'],

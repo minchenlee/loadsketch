@@ -5,6 +5,7 @@ import { failShareOf, ms, pct } from '../lessonKit.ts';
 import type { RunData } from '../metrics.ts';
 
 const gaps = (run: RunData) => run.result.nodes.api?.dualWriteGaps ?? 0;
+const retries = (run: RunData) => run.result.nodes.api?.outboxRetries ?? 0;
 const queuePeak = (run: RunData) => (run.result.nodes.q as { queueDepthMax?: number } | undefined)?.queueDepthMax ?? 0;
 const asyncP99 = (run: RunData) => (run.result.summary.asyncLatencyMs.count > 0 ? run.result.summary.asyncLatencyMs.p99 : Infinity);
 
@@ -84,6 +85,28 @@ const dualWritesOutbox: Lesson = {
         thousands: tx('With the outbox on, thousands of buffered messages entered the queue together as soon as it recovered at second 40, creating a large catch-up backlog.'),
       },
     },
+    {
+      id: 'outbox-cost',
+      topic: 'queueing',
+      text: tx('Now you will turn on the transactional outbox while the queue still goes down for 20 seconds. After the queue recovers at second 40, what happens to the relay’s retry load and the queue-to-done time (async p99)?'),
+      options: [
+        { id: 'tiny', text: tx('Few retries (under 1,000) and fast queue-to-done p99 (under 500 ms)') },
+        { id: 'moderate', text: tx('Thousands of retries, or queue-to-done p99 between 500 ms and 2,000 ms') },
+        { id: 'heavy', text: tx('Tens of thousands of retries and queue-to-done p99 over 2,000 ms') },
+      ],
+      answer: (run) => {
+        const r = retries(run);
+        const p = asyncP99(run);
+        return r < 1000 && p < 500 ? 'tiny' : r >= 10000 && p > 2000 ? 'heavy' : 'moderate';
+      },
+      measured: (run) => t('{r} outbox relay retries; queue-to-done async p99: {p}', { r: Math.round(retries(run)), p: ms(asyncP99(run)) }),
+      explain: tx('With the outbox on, the Order API saves every order and its outbox row in Postgres and replies right away, eliminating dual-write gaps and user errors.\n\nThe trade-off moves to the background. While the queue is down for 20 seconds, the relay retries buffered rows every second, generating tens of thousands of failed relay attempts. When the queue returns at second 40, thousands of buffered events flood in together, pushing queue-to-done async p99 into several seconds.\n\nNote what async p99 measures in this simulator: its clock starts only when an event actually enters the queue—it does not include the time the event waited in the outbox table while the queue was down.'),
+      look: { node: 'api' },
+      explainFor: {
+        tiny: tx('The queue stayed up or the outbox was off, so the relay did not have to retry buffered events during an outage.'),
+        moderate: tx('A longer retry interval or shorter outage kept relay retries or queue catch-up delay moderate.'),
+      },
+    },
   ],
   // No judged challenge yet: judge()'s asyncDone() in src/learn/lesson.ts divides by q.arrivals
   // (which counts failed outbox relay calls while q is down) rather than q.ok (enqueued messages).
@@ -112,11 +135,11 @@ const dualWritesOutbox: Lesson = {
     tx('Why queue recovery creates a catch-up backlog and raises async p99'),
     tx('How the outbox retry interval trades off relay load against catch-up delay'),
   ],
-  learnAt: [2, 4, 4, 5],
+  learnAt: [2, 5, 5, 6],
   recap: [
     tx('Never rely on two separate network calls to keep a database and a queue in sync.'),
     tx('A transactional outbox commits the data and the event together, then uses a background relay to deliver the event at least once.'),
-    tx('Users stay fast during a queue outage, while the outbox absorbs the delay and drains the backlog after recovery.'),
+    tx('Users stay fast during a queue outage, while the outbox absorbs the delay and drains the backlog after recovery (remember async p99 counts only queue-to-done time, not wait time inside the outbox).'),
   ],
   steps: [
     {
@@ -133,10 +156,11 @@ const dualWritesOutbox: Lesson = {
       text: tx('Instead of calling the queue during the user request, the API writes both the order and an outbox row into Postgres in one atomic transaction. Once Postgres commits, the user gets a success reply right away.\n\nA background outbox relay reads unsent rows from the outbox table and retries sending them to the queue until delivery succeeds. If the queue is down for 20 seconds, the outbox holds the messages safely and delivers them once the queue recovers.'),
       key: tx('A transactional outbox turns two separate calls into one atomic database commit plus a background relay.'),
     },
+    { kind: 'guess', title: tx('Guess: outbox relay cost'), questions: ['outbox-cost'] },
     {
       kind: 'try',
       title: tx('Turn on the outbox'),
-      text: tx('Set “Message after write (outbox)” on the Order API to “On (transactional outbox)” and run again.\n\nDo user errors and dual-write gaps drop to zero? Why does async p99 jump to several seconds even though the user’s p99 stays fast?'),
+      text: tx('Set “Message after write (outbox)” on the Order API to “On (transactional outbox)” and run again.\n\nDo user errors and dual-write gaps drop to zero? Why does queue-to-done async p99 jump to several seconds even though user checkout stays fast?'),
       patch: [{ node: 'api', params: { outbox: 'on' } }],
       look: { node: 'api' },
       show: ['failRate', 'p99', 'queuePeak', 'asyncP99'],
@@ -144,7 +168,7 @@ const dualWritesOutbox: Lesson = {
     {
       kind: 'try',
       title: tx('Slower relay retries'),
-      text: tx('Keep the outbox on, and change “Outbox retry interval” on the Order API from 1000 ms to 5000 ms, then run again.\n\nCheck “Outbox resends” on the Order API card: how does a longer retry interval change relay retry load, queue peak, and queue-to-done time (async p99)?'),
+      text: tx('Keep the outbox on, and change “Outbox retry interval” on the Order API from 1000 ms to 5000 ms, then run again.\n\nRemember that async p99 starts timing only after an event enters the queue—not while it waits in the outbox. Check “Outbox resends” on the Order API card: how does a 5-second retry interval change relay load and queue-to-done async p99, and does a lower async p99 mean shipping receives orders earlier?'),
       patch: [{ node: 'api', params: { outbox: 'on', outboxRetryMs: 5000 } }],
       look: { node: 'api' },
       show: ['queuePeak', 'asyncP99', 'failRate'],

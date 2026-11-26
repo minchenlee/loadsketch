@@ -24,11 +24,13 @@ describe('dual writes and outbox lesson (5.4): questions', () => {
     expect(question('user-errors').answer(steady)).toBe('none');
   }, SLOW);
 
-  it('with the outbox on: zero gaps, zero user errors, and a large catch-up backlog', () => {
+  it('with the outbox on: zero gaps, zero user errors, a large catch-up backlog, and heavy relay retries + async p99', () => {
     const outbox = run(api('outbox', 'on'));
     expect(question('gaps').answer(outbox)).toBe('none');
     expect(question('user-errors').answer(outbox)).toBe('none');
     expect(question('backlog').answer(outbox)).toBe('thousands');
+    expect(question('outbox-cost').answer(outbox)).toBe('heavy');
+    expect(question('outbox-cost').answer(run())).toBe('tiny');
   }, SLOW);
 });
 

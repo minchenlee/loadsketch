@@ -48,8 +48,8 @@ const lesson: Lesson = {
   learnAt: [2, 3, 6, 7],
   recap: [
     tx('In scatter-gather, waiting for all shards means every query moves at the speed of the slowest shard.'),
-    tx('Setting a quorum below the fan-out cuts tail latency by ignoring slow stragglers, trading completeness for speed.'),
-    tx('Quorum reads and writes (such as 2 of 3 copies) hide a slow replica, but all copies still execute the work.'),
+    tx('In scatter-gather, setting a quorum below the fan-out finishes once that many successful replies arrive, trading partial search results (missing one shard’s data) for lower tail latency.'),
+    tx('In a 3-copy quorum store (2 of 3), skipping the slow replica returns the same data with one fewer copy confirmed—while the API still sends calls to all 3 copies.'),
   ],
   terms: [
     {
@@ -64,8 +64,8 @@ const lesson: Lesson = {
     },
     {
       term: tx('Quorum'),
-      plain: tx('The minimum number of copies that must reply before a request succeeds, allowing the system to ignore stragglers.'),
-      example: tx('Asking 3 judges for a score and moving on as soon as any 2 of them hold up their cards.'),
+      plain: tx('The minimum number of successful replies needed before a request succeeds, finishing on whichever successful copies answer first.'),
+      example: tx('Asking 3 judges for a valid score and moving on as soon as any 2 of them submit one.'),
     },
   ],
   example: 'scatter-gather',
@@ -104,11 +104,11 @@ const lesson: Lesson = {
       scenario: 'slow-replica',
       topic: 'capacity',
       look: { node: 'store' },
-      text: tx('Next, we open a database stored on 3 copies (1 primary and 2 replicas). Every read and write fans out to all 3 copies and answers as soon as 2 reply (quorum 2 of 3). From second 20 to 60, copy 3 becomes 20× slower.\n\nEven though the API stops waiting after 2 replies, how much work do all 3 database copies together still do compared with a single-copy query?'),
+      text: tx('Next, we open a database stored on 3 copies (1 primary and 2 replicas) holding the same data. Every read and write fans out to all 3 copies and succeeds as soon as any 2 return a successful reply (quorum 2 of 3). From second 20 to 60, copy 3 becomes 20× slower.\n\nEven though the API stops waiting after 2 successful replies, how many database calls are sent per API call compared with a single-copy query?'),
       options: [
-        { id: 'one', text: tx('About 1×: only the fastest copy does the work') },
-        { id: 'two', text: tx('About 2×: the 2 copies in the quorum do the work') },
-        { id: 'three', text: tx('About 3×: all 3 copies still run every query') },
+        { id: 'one', text: tx('About 1×: only the fastest copy receives a call') },
+        { id: 'two', text: tx('About 2×: only the 2 copies in the quorum receive calls') },
+        { id: 'three', text: tx('About 3×: all 3 copies receive a call for every query') },
       ],
       answer: (run) => {
         const r = copiesPerCall(run, 'api->store');
@@ -121,10 +121,10 @@ const lesson: Lesson = {
           m: run.result.edges['api->store']?.calls ?? 0,
         }),
       calc: [
-        tx('Fan-out 3: each API call sends 3 copies at once (1 to each database instance)'),
-        tx('Quorum 2: the API answers after 2 replies, while copy 3 still finishes its query'),
+        tx('Fan-out 3: each API call sends 3 calls at once (1 to each database copy)'),
+        tx('Quorum 2: the API answers after 2 successful replies, while copy 3 still finishes its own call'),
       ],
-      explain: tx('Waiting for 2 of 3 replies hides the slow copy from user latency, so p99 stays near normal.\n\nHowever, the API still sends every request to all 3 copies, and the unwaited-for third copy still runs its query to completion. Quorum trades 3× database work for fast tail latency and fault tolerance.'),
+      explain: tx('Notice the difference from scatter-gather: in search, skipping 1 of 16 shards drops part of the search data, whereas here all 3 copies hold the same data—waiting for 2 of 3 returns the full answer with one fewer copy confirmed.\n\nWaiting for the first 2 successful replies hides the slow copy from user latency, so p99 stays near normal. However, the API still sends 3× as many database calls (one to each copy), and the unwaited-for third copy still completes its request—adding call volume and backend load even though call count alone does not equal CPU time.'),
       explainFor: {
         one: tx('Fan-out is off, so each API call sends only 1 copy to the database.'),
         two: tx('Only 2 copies were sent per call because fan-out was set to 2.'),

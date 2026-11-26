@@ -67,8 +67,20 @@ describe('fan-out on write lesson (5.5): challenge', () => {
     expect(passed(run(copyCheat))).toEqual([]);
   }, SLOW);
 
-  it('expired messages or fanout=8 with 24 slots fail', () => {
+  it('expired messages, unfinished poison retries, or fanout=8 with 24 slots fail', () => {
     expect(passed(run(...workers(6, 4), setParam('fanout', 'messageTtlS', 0.001)))).toEqual([]);
     expect(passed(run(...workers(6, 4), setEdge('fanworker', 'timelines', 'fanout', 8)))).toEqual([]);
+    // Codex R1 P2-1 regression: poison messages left retrying at run end (asyncFail=0 but unfinished > 0.05%) must fail
+    expect(
+      passed(
+        run(
+          ...workers(7, 4),
+          setParam('fanworker', 'poisonRate', 0.001),
+          setParam('fanout', 'delivery', 'at_least_once'),
+          setParam('fanout', 'maxReceives', 0),
+          setParam('fanout', 'messageTtlS', 600),
+        ),
+      ),
+    ).toEqual([]);
   }, SLOW);
 });

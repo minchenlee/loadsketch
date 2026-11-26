@@ -20,11 +20,14 @@ describe('load shedding lesson (3.4): questions', () => {
     expect(clientFailShare(base, 'bots')).toBeGreaterThan(0.45);
   }, SLOW);
 
-  it('turning shedAt off (0) hurts all three clients equally and nearly doubles p99', () => {
+  it('turning shedAt off (0) hurts all three clients equally, records 0 shed rejections, and nearly doubles p99', () => {
     const base = run();
     const off = run(shed(0));
     expect(question('who-fails').answer(off)).toBe('many');
     expect(question('bots-fail').answer(off)).toBe('few');
+    expect(off.result.summary.fail.shed).toBe(0);
+    expect(off.result.summary.fail.queue_full).toBeGreaterThan(1000);
+    expect(question('bots-fail').measured(off)).toContain('0.0%');
     expect(clientFailShare(off, 'shop')).toBeGreaterThan(0.15);
     expect(clientFailShare(off, 'browse')).toBeGreaterThan(0.15);
     expect(clientFailShare(off, 'bots')).toBeGreaterThan(0.15);
