@@ -5,7 +5,7 @@ import { expect, it } from 'vitest';
 import { COURSE } from '../../src/learn/course.ts';
 import { KINDS } from '../../src/schema/kinds.ts';
 
-const MINE = ['3.1', '3.2', '3.3', '4.1', '4.2', '5.1', '5.2', '6.1', '6.2'];
+const MINE = ['1.4', '2.3', '2.6', '3.1', '3.2', '3.3', '3.4', '3.5', '4.1', '4.2', '5.1', '5.2', '5.3', '5.4', '5.5', '6.1', '6.2'];
 const strings = (x: unknown, out: Set<string>): Set<string> => {
   if (typeof x === 'string') out.add(x);
   else if (x && typeof x === 'object') for (const v of Object.values(x)) strings(v, out);

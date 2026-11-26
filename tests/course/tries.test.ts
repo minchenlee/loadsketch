@@ -8,7 +8,7 @@ import { applyPatches } from '../../src/learn/oncall.ts';
 import { pageTries } from './pageTries.ts';
 import { design } from './run.ts';
 
-const MINE = ['3.1', '3.2', '3.3', '4.1', '4.2', '5.1', '5.2', '6.1', '6.2'];
+const MINE = ['1.4', '2.3', '2.6', '3.1', '3.2', '3.3', '3.4', '3.5', '4.1', '4.2', '5.1', '5.2', '5.3', '5.4', '5.5', '6.1', '6.2'];
 
 describe('a try gives the same design whether or not the earlier tries of its frame are under it', () => {
   for (const l of COURSE.filter((x) => MINE.includes(x.id!))) {

@@ -52,6 +52,8 @@ describe('removing or renaming a component of the original design breaks every c
 const PASSING: Record<string, Change[]> = {
   'async-queue/ready-in-1s': [setParam('thumb', 'concurrency', 5)],
   'async-reliable/crash-safe': [setParam('thumb', 'instances', 3)],
+  'fifo-poison/unblock': [setParam('q', 'groups', 256), setParam('q', 'visibilityTimeoutMs', 2000), setParam('q', 'maxReceives', 2)],
+  'timeline-fanout/keep-up': [setParam('fanworker', 'instances', 6)],
   'saas-slack/break-the-loop': [setParam('bootlimit', 'ratePerSec', 600), setParam('bootlimit', 'burst', 600)],
 };
 /** Share of queued messages neither done nor in a DLQ. */

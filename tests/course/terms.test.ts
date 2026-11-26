@@ -12,7 +12,7 @@ const strings = (x: unknown, out: Set<string>): Set<string> => {
   return out;
 };
 
-const MINE = ['3.1', '3.2', '3.3', '4.1', '4.2', '5.1', '5.2', '6.1', '6.2'];
+const MINE = ['1.4', '2.3', '2.6', '3.1', '3.2', '3.3', '3.4', '3.5', '4.1', '4.2', '5.1', '5.2', '5.3', '5.4', '5.5', '6.1', '6.2'];
 
 it('3.1–6.2 spell English as the interface does (utilization, modeled)', () => {
   for (const id of strings(COURSE.filter((l) => MINE.includes(l.id!)), new Set())) expect(id).not.toMatch(/utilis|modell/);
