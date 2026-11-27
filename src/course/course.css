@@ -201,6 +201,20 @@ html.course #root {
   font-size: 15px;
 }
 
+/* a button whose label holds a lesson or step title ("Next: …", "Next lesson: …", "Go back to …"):
+   the label wraps inside the panel instead of running past it; one line looks like any other button */
+.course-btn-wrap {
+  height: auto;
+  min-height: 26px;
+  min-width: 0;
+  max-width: 100%;
+  padding-block: 3px;
+  white-space: normal;
+  overflow-wrap: break-word;
+  text-align: left;
+  line-height: 1.35;
+}
+
 /* step dots: where you are, and which steps you have seen */
 .course-dots {
   display: flex;

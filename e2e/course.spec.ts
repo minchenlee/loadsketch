@@ -1444,3 +1444,89 @@ test('course: lesson panel collapses and expands cleanly at phone width without 
   await noSideways(page);
   expect(errors).toEqual([]);
 });
+
+/** Buttons and labels under `scope` whose text runs past their own box or past the scope's box. */
+const overflowing = (page: Page, scope: string) =>
+  page.evaluate((sel) => {
+    const out: string[] = [];
+    for (const root of document.querySelectorAll<HTMLElement>(sel)) {
+      const box = root.getBoundingClientRect();
+      if (!box.width) continue;
+      for (const el of root.querySelectorAll<HTMLElement>('button, a.btn, [role="radio"], .course-step-badge')) {
+        const r = el.getBoundingClientRect();
+        if (!r.width) continue;
+        const label = (el.textContent || el.getAttribute('aria-label') || '').trim().slice(0, 60);
+        if (el.scrollWidth > el.clientWidth + 1) out.push(`text past its box: "${label}" (${el.scrollWidth} > ${el.clientWidth})`);
+        if (r.left < box.left - 1 || r.right > box.right + 1) out.push(`box past ${sel}: "${label}" (${Math.round(r.left)}..${Math.round(r.right)} not in ${Math.round(box.left)}..${Math.round(box.right)})`);
+      }
+    }
+    return out;
+  }, scope);
+
+test('course: the longest Next and Next lesson titles wrap inside the lesson panel, desktop and phone, English and Chinese', async ({ page }) => {
+  test.setTimeout(300_000);
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  // the lesson text is what is checked here: do not load the simulator in the frame
+  await page.route((u) => u.pathname === '/app/' || u.pathname === '/app/index.html', (r) => r.fulfill({ contentType: 'text/html', body: '<!doctype html><title>frame</title>' }));
+  await page.goto('/learn/?lang=en&theme=dark');
+  await expect(page.locator('[data-testid^="course-lesson-"]').first()).toBeVisible();
+  // from the course itself: the 3 longest "Next: <step title>" per language, and the longest "Next lesson: <title>"
+  type Pick = { id: string; step: number };
+  const picks = await page.evaluate(async () => {
+    const load = (path: string) => import(/* @vite-ignore */ path) as Promise<Record<string, unknown>>;
+    const { COURSE } = (await load('/src/learn/course.ts')) as unknown as { COURSE: { id: string; title: string }[] };
+    const { pagesOf, nextTitle } = (await load('/src/course/steps.ts')) as unknown as { pagesOf: (l: unknown) => unknown[]; nextTitle: (p: unknown[], i: number) => string | undefined };
+    const { ZH } = (await load('/src/i18n/zh-TW.ts')) as unknown as { ZH: Record<string, string> };
+    const wide = (s: string) => [...s].reduce((n, c) => n + (c.codePointAt(0)! > 0x2e80 ? 2 : 1), 0);
+    const steps: { id: string; step: number; en: number; zh: number }[] = [];
+    for (const l of COURSE) {
+      const pages = pagesOf(l);
+      pages.forEach((_, i) => {
+        const title = nextTitle(pages, i);
+        if (title) steps.push({ id: l.id, step: i, en: wide(title), zh: wide(ZH[title] || title) });
+      });
+    }
+    const top = (key: 'en' | 'zh') => [...steps].sort((a, b) => b[key] - a[key]).slice(0, 3).map(({ id, step }) => ({ id, step }));
+    const before = (key: 'en' | 'zh') => {
+      const k = COURSE.slice(1).map((l, i) => ({ i, n: key === 'en' ? wide(l.title) : wide(ZH[l.title] || l.title) })).sort((a, b) => b.n - a.n)[0].i;
+      return { id: COURSE[k].id, step: pagesOf(COURSE[k]).length - 1 };
+    };
+    return { en: [...top('en'), before('en')], 'zh-TW': [...top('zh'), before('zh')] };
+  });
+  expect(picks.en).toHaveLength(4);
+  const bad: string[] = [];
+  for (const [width, height] of [[1440, 900], [390, 844]]) {
+    await page.setViewportSize({ width, height });
+    for (const lang of ['en', 'zh-TW'] as const) {
+      for (const { id, step } of picks[lang] as Pick[]) {
+        await page.goto(`/learn/?lang=${lang}&theme=dark&lesson=${id}`);
+        await page.evaluate(() => localStorage.clear());
+        await page.goto(`/learn/?lang=${lang}&theme=dark&lesson=${id}`);
+        await expect(page.getByTestId('course-step')).toBeVisible();
+        for (let i = 0; i < step; i++) {
+          const at = await page.getByTestId('course-step').getAttribute('data-step');
+          // guess every question so the next button shows the next step's title, not "Skip"
+          for (const g of await page.locator('[data-testid^="course-guess-"]').all()) {
+            const first = g.locator('[role="radio"]').first();
+            if ((await first.getAttribute('aria-checked')) !== 'true') await first.click();
+          }
+          await page.getByTestId('course-next').click();
+          await expect(page.getByTestId('course-step')).not.toHaveAttribute('data-step', at!);
+        }
+        for (const g of await page.locator('[data-testid^="course-guess-"]').all()) {
+          const first = g.locator('[role="radio"]').first();
+          if ((await first.getAttribute('aria-checked')) !== 'true') await first.click();
+        }
+        const button = page.getByTestId(await page.getByTestId('course-finish').isVisible() ? 'course-next-lesson' : 'course-next');
+        await expect(button).toBeVisible();
+        if (!/^(Next|下一)/.test((await button.textContent()) ?? '')) bad.push(`${width} ${lang} ${id} step ${step}: no titled next button`);
+        for (const p of await overflowing(page, '.course-steps')) bad.push(`${width} ${lang} ${id} step ${step}: ${p}`);
+        const [sw, w] = await page.evaluate(() => [document.documentElement.scrollWidth, innerWidth]);
+        if (sw > w) bad.push(`${width} ${lang} ${id}: page scrolls sideways (${sw} > ${w})`);
+      }
+    }
+  }
+  expect(bad).toEqual([]);
+  expect(errors).toEqual([]);
+});

@@ -1164,8 +1164,8 @@ function LessonView({ entry, lesson, progress, update, lang, theme, openLesson, 
               <p className="muted">
                 {t('The simulator reloaded its starting design, so your earlier run (and any previous step’s change) is not here to compare against.')}
               </p>
-              <button type="button" className="btn mt-2" onClick={() => go(prevExpStep)} data-testid="course-resume-back">
-                <ArrowLeft size={14} />
+              <button type="button" className="btn course-btn-wrap mt-2" onClick={() => go(prevExpStep)} data-testid="course-resume-back">
+                <ArrowLeft size={14} className="shrink-0" />
                 {t('Go back to "{title}"', { title: prevTitle })}
               </button>
             </div>
@@ -1289,7 +1289,7 @@ function LessonView({ entry, lesson, progress, update, lang, theme, openLesson, 
           </ul>
           <div className="mt-4 flex flex-wrap gap-2">
             {next ? (
-              <button className="btn btn-primary" onClick={() => openLesson(next.id)} data-testid="course-next-lesson">
+              <button className="btn btn-primary course-btn-wrap" onClick={() => openLesson(next.id)} data-testid="course-next-lesson">
                 {t('Next lesson: {id} {title}', { id: next.id, title: t(next.title) })}
               </button>
             ) : (
@@ -1371,15 +1371,15 @@ function LessonView({ entry, lesson, progress, update, lang, theme, openLesson, 
             </details>
           )}
           <div className="mt-4">{body}</div>
-          <div className="mt-6 flex gap-2">
-            <button className="btn" onClick={() => go(i - 1)} disabled={i === 0} data-testid="course-back">
+          <div className="mt-6 flex items-start gap-2">
+            <button className="btn shrink-0" onClick={() => go(i - 1)} disabled={i === 0} data-testid="course-back">
               <ArrowLeft size={14} />
               {t('Back')}
             </button>
             {page.kind !== 'done' && (
-              <button className="btn btn-primary" onClick={() => go(i + 1)} data-testid="course-next">
+              <button className="btn btn-primary course-btn-wrap" onClick={() => go(i + 1)} data-testid="course-next">
                 {unguessed ? t('Skip') : upNext ? t('Next: {title}', { title: t(upNext) }) : t('Next@@step')}
-                <ArrowRight size={14} />
+                <ArrowRight size={14} className="shrink-0" />
               </button>
             )}
           </div>
