@@ -6,7 +6,7 @@
 import { StrictMode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { createRoot } from 'react-dom/client';
-import { ArrowLeft, ArrowRight, BookOpen, ChartLine, SkipForward, Calculator, Check, Circle, KeyRound, CircleCheck, CircleX, Languages, Lightbulb, Loader2, Moon, Play, RotateCcw, Search, Sun, Trophy, Wrench, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, BookOpen, ChartLine, SkipForward, Calculator, Check, Circle, KeyRound, CircleCheck, CircleX, Languages, Lightbulb, Loader2, Moon, PanelLeftClose, PanelLeftOpen, Play, RotateCcw, Search, Sun, Trophy, Wrench, X } from 'lucide-react';
 import '../app/index.css';
 import './course.css';
 import logoBlack from '../app/assets/logo-black.svg';
@@ -86,12 +86,30 @@ const savedCharts = () => {
   }
 };
 
+/** Whether the lesson steps panel is open; kept in this browser (default: open). */
+const PANEL_KEY = 'loadsketch-course-panel';
+const savedPanel = () => {
+  try {
+    return localStorage.getItem(PANEL_KEY) !== '0';
+  } catch {
+    return true;
+  }
+};
+
 /** Render prose with paragraphs and semantic bullet/numbered lists; single-paragraph text keeps identical markup. */
 function Prose({ text, className = '', space, style }: { text: string; className?: string; space?: string; style?: React.CSSProperties }) {
   return <ProseBlocks text={text} className={className ? `course-prose ${className}` : 'course-prose'} space={space} style={style} />;
 }
 
-function Bar({ lang, theme, onLang, onTheme, onHome, onGlossary, charts }: { lang: Lang; theme: Theme; onLang: () => void; onTheme: () => void; onHome: (() => void) | null; onGlossary: () => void; charts: { on: boolean; toggle: () => void } | null }) {
+interface PanelToggle {
+  open: boolean;
+  toggle: () => void;
+  step: number;
+  total: number;
+}
+
+function Bar({ lang, theme, onLang, onTheme, onHome, onGlossary, charts, panel }: { lang: Lang; theme: Theme; onLang: () => void; onTheme: () => void; onHome: (() => void) | null; onGlossary: () => void; charts: { on: boolean; toggle: () => void } | null; panel: PanelToggle | null }) {
+  const panelLabel = panel ? (panel.open ? t('Hide lesson panel') : t('Show lesson panel (step {n} of {all})', { n: panel.step, all: panel.total })) : '';
   return (
     <header className="course-bar panel flex items-center gap-2 border-b px-3 py-2">
       <a href="../" className="flex shrink-0 items-center gap-2" aria-label="loadsketch">
@@ -107,8 +125,27 @@ function Bar({ lang, theme, onLang, onTheme, onHome, onGlossary, charts }: { lan
       ) : (
         <span className="muted truncate text-[15px]">{t('Course')}</span>
       )}
-      <span className="flex-1" />
-      <button className="btn shrink-0" onClick={onGlossary} aria-label={t('Glossary')} title={t('Glossary')} data-testid="course-glossary-open">
+      {panel && (
+        <button
+          type="button"
+          className={`btn shrink-0 ${panel.open ? '' : 'btn-on'}`}
+          onClick={panel.toggle}
+          aria-expanded={panel.open}
+          aria-controls="course-steps-panel"
+          aria-label={panelLabel}
+          title={panelLabel}
+          data-testid="course-panel-toggle"
+        >
+          {panel.open ? <PanelLeftClose size={16} className="shrink-0" /> : <PanelLeftOpen size={16} className="shrink-0" />}
+          <span className="course-wide">{panel.open ? t('Hide lesson') : t('Show lesson')}</span>
+          {!panel.open && (
+            <span className="course-step-badge num" data-testid="course-panel-step">
+              {panel.step}/{panel.total}
+            </span>
+          )}
+        </button>
+      )}
+      <button className="btn ml-auto shrink-0" onClick={onGlossary} aria-label={t('Glossary')} title={t('Glossary')} data-testid="course-glossary-open">
         <BookOpen size={16} />
         <span className="course-wide">{t('Glossary')}</span>
       </button>
@@ -730,7 +767,7 @@ const openGuesses = (lesson: Lesson, pages: Page[], i: number, p: LessonProgress
   return Object.fromEntries(Object.entries(p.guesses).filter(([q]) => ids.includes(q) && !p.answered.includes(q)));
 };
 
-function LessonView({ entry, lesson, progress, update, lang, theme, openLesson, home, charts, openCharts }: {
+function LessonView({ entry, lesson, progress, update, lang, theme, openLesson, home, charts, openCharts, panelOpen }: {
   entry: CourseLesson;
   lesson: Lesson;
   progress: LessonProgress;
@@ -743,6 +780,8 @@ function LessonView({ entry, lesson, progress, update, lang, theme, openLesson, 
   charts: boolean;
   /** A step that shows what changes over time opens them (look.panel; not saved). */
   openCharts: () => void;
+  /** Whether the lesson steps panel is expanded. */
+  panelOpen: boolean;
 }) {
   const pages = useMemo(() => pagesOf(lesson), [lesson]);
   const i = clampStep(progress.step, pages);
@@ -1265,8 +1304,8 @@ function LessonView({ entry, lesson, progress, update, lang, theme, openLesson, 
   const upNext = nextTitle(pages, i);
   const unguessed = page.kind === 'guess' && qs(page.questions).some((x) => !progress.guesses[x.id] && !progress.answered.includes(x.id));
   return (
-    <div className="course-lesson" data-testid="course-lesson">
-      <section className="course-steps" aria-label={t('Lesson')}>
+    <div className="course-lesson" data-testid="course-lesson" data-collapsed={!panelOpen || undefined}>
+      <section id="course-steps-panel" className="course-steps" aria-label={t('Lesson')} hidden={!panelOpen} data-testid="course-steps">
         <div className="course-steps-in">
           <div className="faint num text-[14px]">{t('Lesson {id} · {m} min', { id: entry.id, m: entry.minutes })}</div>
           <h1 className="mt-1 text-[22px] font-semibold leading-tight">{t(entry.title)}</h1>
@@ -1389,6 +1428,14 @@ function Course() {
     if (keep) save(CHARTS_KEY, on ? '1' : '0');
     setChartsOn(on);
   }, []);
+  const [panelOpen, setPanelOpen] = useState(savedPanel);
+  const togglePanel = useCallback(() => {
+    setPanelOpen((prev) => {
+      const next = !prev;
+      save(PANEL_KEY, next ? '1' : '0');
+      return next;
+    });
+  }, []);
   const [id, go] = useRoute();
   const [glossaryOpen, setGlossaryOpen] = useState(false);
   setLang(lang);
@@ -1397,6 +1444,8 @@ function Course() {
   }, [lang]);
   const entry = findLesson(id);
   const lesson = entry?.lesson;
+  const lessonPages = useMemo(() => (lesson ? pagesOf(lesson) : []), [lesson]);
+  const lessonStep = entry && lesson ? clampStep((progress[entry.id] ?? EMPTY).step, lessonPages) : 0;
   useEffect(() => {
     document.title = entry && lesson ? t('{id} {title} · loadsketch course', { id: entry.id, title: t(entry.title) }) : t('loadsketch course');
   }, [entry, lesson, lang]);
@@ -1440,6 +1489,7 @@ function Course() {
         onHome={entry && lesson ? () => go(null) : null}
         onGlossary={() => setGlossaryOpen(true)}
         charts={entry && lesson ? { on: charts, toggle: () => setCharts(!charts) } : null}
+        panel={entry && lesson ? { open: panelOpen, toggle: togglePanel, step: lessonStep + 1, total: lessonPages.length } : null}
       />
       {entry && lesson ? (
         <LessonView
@@ -1454,6 +1504,7 @@ function Course() {
           home={() => go(null)}
           charts={charts}
           openCharts={() => setCharts(true, false)}
+          panelOpen={panelOpen}
         />
       ) : (
         <Catalog progress={progress} open={go} />

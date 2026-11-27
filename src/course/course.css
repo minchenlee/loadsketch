@@ -58,11 +58,27 @@ html.course #root {
   height: calc(100dvh - 45px);
   min-height: 560px;
 }
+.course-lesson[data-collapsed] {
+  grid-template-columns: minmax(0, 1fr);
+}
 .course-steps {
   background: var(--chrome);
   border-right: 1px solid var(--line);
   overflow-y: auto;
   min-width: 0;
+}
+.course-steps[hidden] {
+  display: none;
+}
+.course-step-badge {
+  font-size: 12px;
+  line-height: 1;
+  padding: 2px 5px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+:root.dark .course-step-badge {
+  background: color-mix(in srgb, var(--read) 16%, transparent);
 }
 .course-steps-in {
   padding: 18px 20px 24px;
@@ -229,6 +245,10 @@ html.course #root {
     height: 78dvh;
     min-height: 480px;
   }
+  .course-lesson[data-collapsed] .course-frame {
+    height: calc(100dvh - 45px);
+    min-height: 480px;
+  }
 }
 @media (max-width: 720px) {
   .course-bar .course-wide {
@@ -236,6 +256,13 @@ html.course #root {
   }
 }
 @media (max-width: 560px) {
+  .course-bar {
+    gap: 4px;
+    padding-inline: 8px;
+  }
+  .course-bar .btn {
+    padding-inline: 6px;
+  }
   .course-wide {
     display: none;
   }

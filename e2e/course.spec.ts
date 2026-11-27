@@ -1153,3 +1153,169 @@ test('course: 6.4 renders numbered triage loop and bullet symptom clues as seman
   }
   expect(errors).toEqual([]);
 });
+
+test('course: lesson panel collapses and expands, stays in fixed position, persists across reload, and supports keyboard', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/learn/?lang=en&theme=light&lesson=2.1');
+  const frame = page.frameLocator('[data-testid="course-frame"]');
+  await expect(frame.locator('[data-node="cache"]')).toBeVisible({ timeout: 30_000 });
+
+  const toggle = page.getByTestId('course-panel-toggle');
+  const steps = page.getByTestId('course-steps');
+  const frameEl = page.getByTestId('course-frame');
+
+  await expect(steps).toBeVisible();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(toggle).toHaveAttribute('aria-controls', 'course-steps-panel');
+  await expect(page.getByTestId('course-panel-step')).toHaveCount(0);
+
+  const toggleBefore = (await toggle.boundingBox())!;
+  const frameBefore = (await frameEl.boundingBox())!;
+
+  // Single click collapses the lesson panel and widens the simulator
+  await toggle.click();
+  await expect(steps).toBeHidden();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.getByTestId('course-panel-step')).toHaveText(/^1\/\d+$/);
+
+  const toggleAfter = (await toggle.boundingBox())!;
+  const frameAfter = (await frameEl.boundingBox())!;
+  expect(Math.abs(toggleAfter.x - toggleBefore.x)).toBeLessThanOrEqual(1);
+  expect(Math.abs(toggleAfter.y - toggleBefore.y)).toBeLessThanOrEqual(1);
+  expect(frameAfter.width).toBeGreaterThan(frameBefore.width + 300);
+  await noSideways(page);
+
+  // zh-TW translations are active on the collapsed button
+  await page.getByTestId('course-lang').click();
+  await expect(toggle).toContainText('展開課文');
+  await expect(toggle).toHaveAttribute('aria-label', /展開課文面板（第 1／\d+ 步）/);
+  await page.getByTestId('course-lang').click();
+
+  // Collapsed state persists across reload
+  await page.reload();
+  await expect(frame.locator('[data-node="cache"]')).toBeVisible({ timeout: 30_000 });
+  await expect(steps).toBeHidden();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.getByTestId('course-panel-step')).toHaveText(/^1\/\d+$/);
+
+  // Keyboard toggle (Enter) expands back and persists
+  await toggle.focus();
+  await page.keyboard.press('Enter');
+  await expect(steps).toBeVisible();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  const frameRestored = (await frameEl.boundingBox())!;
+  expect(Math.abs(frameRestored.width - frameBefore.width)).toBeLessThanOrEqual(2);
+
+  await page.reload();
+  await expect(frame.locator('[data-node="cache"]')).toBeVisible({ timeout: 30_000 });
+  await expect(steps).toBeVisible();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+
+  // Blocked localStorage falls back cleanly without throwing
+  const page2 = await page.context().newPage();
+  const errors2: string[] = [];
+  page2.on('pageerror', (e) => errors2.push(e.message));
+  await page2.addInitScript(() => {
+    Object.defineProperty(window, 'localStorage', {
+      get() {
+        throw new Error('storage disabled');
+      },
+    });
+  });
+  await page2.setViewportSize({ width: 1440, height: 900 });
+  await page2.goto('/learn/?lang=en&lesson=2.1');
+  await expect(page2.getByTestId('course-steps')).toBeVisible();
+  await page2.getByTestId('course-panel-toggle').click();
+  await expect(page2.getByTestId('course-steps')).toBeHidden();
+  await page2.getByTestId('course-panel-toggle').click();
+  await expect(page2.getByTestId('course-steps')).toBeVisible();
+  await page2.close();
+  expect(errors2).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test('course: running simulation and toggling Charts still work while lesson panel is collapsed', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/learn/?lang=en&theme=light&speed=300&lesson=2.1');
+  const frame = page.frameLocator('[data-testid="course-frame"]');
+  await expect(frame.locator('[data-node="cache"]')).toBeVisible({ timeout: 30_000 });
+
+  // Guess on step 2, then move to step 3 (run)
+  await page.getByTestId('course-next').click();
+  await page.getByTestId('course-option-hit-most').click();
+  await page.getByTestId('course-option-db-share-quarter').click();
+  await page.getByTestId('course-next').click();
+  await expect(page.getByTestId('course-step')).toHaveAttribute('data-step', '2:run');
+
+  // Collapse the lesson panel; verify current step (3/N) stays visible
+  const toggle = page.getByTestId('course-panel-toggle');
+  await toggle.click();
+  await expect(page.getByTestId('course-steps')).toBeHidden();
+  await expect(page.getByTestId('course-panel-step')).toHaveText(/^3\/\d+$/);
+
+  // Charts toggle still works while collapsed
+  await page.getByTestId('course-charts').click();
+  await expect(frame.getByTestId('metrics-side')).toBeVisible();
+  await page.getByTestId('course-charts').click();
+  await expect(frame.getByTestId('metrics-side')).toHaveCount(0);
+
+  // Run directly inside the simulator while collapsed
+  await frame.getByTestId('run').click();
+  const simStatus = () =>
+    frame.locator('body').evaluate(() => (window as unknown as { __loadsketch: { getState: () => { status: string } } }).__loadsketch.getState().status);
+  await expect.poll(simStatus, { timeout: 60_000 }).toBe('done');
+
+  // Expand the lesson panel: answers and measurements from that run are revealed and scored
+  await toggle.click();
+  await expect(page.getByTestId('course-steps')).toBeVisible();
+  await expect(page.getByTestId('course-answers')).toBeVisible();
+  await expect(page.getByTestId('course-answer-hit')).toBeVisible();
+  await expect(page.getByTestId('course-answer-db-share')).toBeVisible();
+  await expect(page.getByTestId('course-measured')).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('course: lesson panel collapses and expands cleanly at phone width without sideways scroll', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/learn/?lang=en&theme=light&lesson=2.1');
+  const frame = page.frameLocator('[data-testid="course-frame"]');
+  await expect(frame.locator('[data-node="cache"]')).toBeVisible({ timeout: 30_000 });
+
+  const toggle = page.getByTestId('course-panel-toggle');
+  const steps = page.getByTestId('course-steps');
+  const frameEl = page.getByTestId('course-frame');
+
+  await expect(steps).toBeVisible();
+  await noSideways(page);
+  const toggleBefore = (await toggle.boundingBox())!;
+
+  // Collapse on mobile: steps hide, simulator moves to top and fills viewport height
+  await toggle.click();
+  await expect(steps).toBeHidden();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.getByTestId('course-panel-step')).toHaveText(/^1\/\d+$/);
+  await noSideways(page);
+
+  const toggleAfter = (await toggle.boundingBox())!;
+  const frameAfter = (await frameEl.boundingBox())!;
+  expect(Math.abs(toggleAfter.x - toggleBefore.x)).toBeLessThanOrEqual(1);
+  expect(Math.abs(toggleAfter.y - toggleBefore.y)).toBeLessThanOrEqual(1);
+  expect(frameAfter.y).toBeLessThan(60);
+  expect(frameAfter.height).toBeGreaterThan(750);
+
+  // Switch to zh-TW on mobile collapsed: still no sideways scroll
+  await page.getByTestId('course-lang').click();
+  await noSideways(page);
+
+  // Expand back on mobile
+  await toggle.click();
+  await expect(steps).toBeVisible();
+  await noSideways(page);
+  expect(errors).toEqual([]);
+});
