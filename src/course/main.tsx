@@ -978,6 +978,13 @@ function LessonView({ entry, lesson, progress, update, lang, theme, openLesson, 
     chartsSent.current = charts;
     send({ source: 'loadsketch-course', kind: 'panels', bottom: charts, show: true });
   }, [charts]);
+  // collapsing or expanding the lesson panel changes the desktop canvas width: ask it to re-centre
+  const panelSent = useRef(panelOpen);
+  useEffect(() => {
+    if (panelSent.current === panelOpen) return;
+    panelSent.current = panelOpen;
+    send({ source: 'loadsketch-course', kind: 'fit' });
+  }, [panelOpen]);
   const guess = (q: string, o: string) => {
     const qq = lesson.questions.find((x) => x.id === q);
     if (!qq || isLocked(qq)) return;

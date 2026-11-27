@@ -16,6 +16,9 @@ html.course #root {
   flex-direction: column;
 }
 .course-bar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
   flex: none;
   min-width: 0;
 }
@@ -250,7 +253,8 @@ html.course #root {
     min-height: 480px;
   }
 }
-@media (max-width: 720px) {
+/* every label shown, the English bar with the step badge is about 880px wide: hide labels below 960px */
+@media (max-width: 960px) {
   .course-bar .course-wide {
     display: none;
   }

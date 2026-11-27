@@ -59,6 +59,8 @@ export type FromCourse =
    * without it (a new frame) the drawer is left as it is, so a saved choice does not cover the canvas.
    */
   | { source: 'loadsketch-course'; kind: 'panels'; bottom: boolean; show?: boolean }
+  /** The lesson panel collapsed or expanded: the canvas changed size, so fit the whole design again (not on a phone). */
+  | { source: 'loadsketch-course'; kind: 'fit' }
   /**
    * Look here (a step's or a question's look, or the node a lesson's change touched): select and
    * centre `node`, open `tab` of the settings panel (default with a node: its settings). On a
@@ -94,6 +96,8 @@ export function useCourseBridge(): void {
         }
         if (tab) useApp.setState({ tabAsked: tab });
         if (tab && isPhone() && !useApp.getState().limitOpen) useApp.setState({ drawer: 'inspector' });
+      } else if (m.kind === 'fit') {
+        useApp.setState((s) => ({ fitAsked: s.fitAsked + 1 }));
       } else if (m.kind === 'panels') {
         useApp.setState({ courseBottom: !!m.bottom });
         if (m.show && isPhone()) {

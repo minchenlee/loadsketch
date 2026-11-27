@@ -166,6 +166,39 @@ function useRefitOnLimit() {
   }, [limitOpen, setViewport, store]);
 }
 
+/**
+ * Re-centres the canvas when the course page collapses or expands its lesson panel so the diagram
+ * uses the new width cleanly on desktop, then lets the user pan and zoom freely again.
+ */
+function useRefitAsked() {
+  const fitAsked = useApp((s) => s.fitAsked);
+  const { setViewport } = useReactFlow();
+  const store = useStoreApi();
+  const prev = useRef(fitAsked);
+  useEffect(() => {
+    if (prev.current === fitAsked) return;
+    prev.current = fitAsked;
+    if (isPhone()) return;
+    const pane = store.getState().domNode;
+    if (!pane) return;
+    const fit = () => {
+      const nodes = useApp.getState().nodes;
+      const r = pane.getBoundingClientRect();
+      if (nodes.length && r.width > 0 && r.height > 0) void setViewport(firstView(nodes, r.width, r.height), { duration: 0 });
+    };
+    fit();
+    const raf = requestAnimationFrame(fit);
+    const ro = new ResizeObserver(fit);
+    ro.observe(pane);
+    const stop = setTimeout(() => ro.disconnect(), 250);
+    return () => {
+      cancelAnimationFrame(raf);
+      ro.disconnect();
+      clearTimeout(stop);
+    };
+  }, [fitAsked, setViewport, store]);
+}
+
 /** The course page asked to look at a node: centre it, at the same zoom (no motion with reduced motion). */
 function useCentreAsked() {
   const asked = useApp((s) => s.centreAsked);
@@ -277,6 +310,7 @@ export function Canvas() {
   const { screenToFlowPosition } = useReactFlow();
   const fly = useFlight(nodes);
   useRefitOnLimit();
+  useRefitAsked();
   useCentreAsked();
   const tilt = useDragTilt();
 

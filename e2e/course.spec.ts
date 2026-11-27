@@ -1240,42 +1240,167 @@ test('course: running simulation and toggling Charts still work while lesson pan
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto('/learn/?lang=en&theme=light&speed=300&lesson=2.1');
+  // Default 1x speed so the simulation stays running while we toggle the lesson panel mid-run
+  await page.goto('/learn/?lang=en&theme=light&lesson=2.1');
   const frame = page.frameLocator('[data-testid="course-frame"]');
   await expect(frame.locator('[data-node="cache"]')).toBeVisible({ timeout: 30_000 });
 
-  // Guess on step 2, then move to step 3 (run)
+  // Pick both guesses on step 2, then move to step 3 (run)
   await page.getByTestId('course-next').click();
   await page.getByTestId('course-option-hit-most').click();
   await page.getByTestId('course-option-db-share-quarter').click();
   await page.getByTestId('course-next').click();
   await expect(page.getByTestId('course-step')).toHaveAttribute('data-step', '2:run');
 
-  // Collapse the lesson panel; verify current step (3/N) stays visible
   const toggle = page.getByTestId('course-panel-toggle');
+  const simStatus = () =>
+    frame.locator('body').evaluate(() => (window as unknown as { __loadsketch: { getState: () => { status: string } } }).__loadsketch.getState().status);
+
+  // Start the run, then collapse and expand mid-run: execution must not be interrupted
+  await page.getByTestId('course-run').click();
+  await expect.poll(simStatus, { timeout: 15_000 }).toBe('running');
   await toggle.click();
   await expect(page.getByTestId('course-steps')).toBeHidden();
   await expect(page.getByTestId('course-panel-step')).toHaveText(/^3\/\d+$/);
+  expect(await simStatus()).toBe('running');
 
-  // Charts toggle still works while collapsed
+  // Charts toggle still works while collapsed and running
   await page.getByTestId('course-charts').click();
   await expect(frame.getByTestId('metrics-side')).toBeVisible();
   await page.getByTestId('course-charts').click();
   await expect(frame.getByTestId('metrics-side')).toHaveCount(0);
 
-  // Run directly inside the simulator while collapsed
-  await frame.getByTestId('run').click();
-  const simStatus = () =>
-    frame.locator('body').evaluate(() => (window as unknown as { __loadsketch: { getState: () => { status: string } } }).__loadsketch.getState().status);
+  // Expand mid-run, trigger Skip to end, collapse again, and let the run finish while collapsed
+  await toggle.click();
+  await expect(page.getByTestId('course-steps')).toBeVisible();
+  await expect(page.getByTestId('course-status')).toHaveAttribute('data-status', 'running');
+  await page.getByTestId('course-skip').click();
+  await toggle.click();
+  await expect(page.getByTestId('course-steps')).toBeHidden();
   await expect.poll(simStatus, { timeout: 60_000 }).toBe('done');
 
-  // Expand the lesson panel: answers and measurements from that run are revealed and scored
+  // Expand the lesson panel: answers and measurements from that run are revealed
   await toggle.click();
   await expect(page.getByTestId('course-steps')).toBeVisible();
   await expect(page.getByTestId('course-answers')).toBeVisible();
   await expect(page.getByTestId('course-answer-hit')).toBeVisible();
   await expect(page.getByTestId('course-answer-db-share')).toBeVisible();
   await expect(page.getByTestId('course-measured')).toBeVisible();
+  const rightCount = await page.locator('[data-testid^="course-answer-"][data-right]').count();
+  expect(rightCount).toBeGreaterThanOrEqual(1);
+
+  // Advance to Finish step and verify the score is kept on the finish screen and across reload
+  while (!(await page.getByTestId('course-finish').isVisible())) await page.getByTestId('course-next').click();
+  await expect(page.getByTestId('course-score')).toHaveAttribute('data-right', String(rightCount));
+  await page.reload();
+  await expect(page.getByTestId('course-finish')).toBeVisible();
+  await expect(page.getByTestId('course-score')).toHaveAttribute('data-right', String(rightCount));
+  expect(errors).toEqual([]);
+});
+
+test('course: lesson panel re-centres the architecture diagram on desktop collapse and expand', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/learn/?lang=en&theme=light&lesson=2.1');
+  const frame = page.frameLocator('[data-testid="course-frame"]');
+  await expect(frame.locator('[data-node="cache"]')).toBeVisible({ timeout: 30_000 });
+  await page.waitForTimeout(300);
+
+  const measureDiagram = async () => {
+    const pane = (await frame.locator('.react-flow').boundingBox())!;
+    const nodes = frame.locator('[data-node]');
+    const count = await nodes.count();
+    let left = Infinity;
+    let right = -Infinity;
+    for (let k = 0; k < count; k++) {
+      const b = (await nodes.nth(k).boundingBox())!;
+      left = Math.min(left, b.x);
+      right = Math.max(right, b.x + b.width);
+    }
+    const nodesCenterX = (left + right) / 2;
+    const paneCenterX = pane.x + pane.width / 2;
+    return { pane, left, right, offsetRatio: Math.abs(nodesCenterX - paneCenterX) / pane.width };
+  };
+
+  const toggle = page.getByTestId('course-panel-toggle');
+  const before = await measureDiagram();
+  expect(before.offsetRatio).toBeLessThan(0.12);
+
+  // Collapse: canvas widens and diagram re-centres inside the wider pane
+  await toggle.click();
+  await expect(page.getByTestId('course-steps')).toBeHidden();
+  await expect
+    .poll(async () => (await measureDiagram()).pane.width)
+    .toBeGreaterThan(before.pane.width + 300);
+  await expect
+    .poll(async () => (await measureDiagram()).offsetRatio)
+    .toBeLessThan(0.12);
+  const collapsed = await measureDiagram();
+  expect(collapsed.left).toBeGreaterThanOrEqual(collapsed.pane.x - 2);
+  expect(collapsed.right).toBeLessThanOrEqual(collapsed.pane.x + collapsed.pane.width + 2);
+
+  // Expand back: diagram re-centres cleanly inside the narrower pane without clipping
+  await toggle.click();
+  await expect(page.getByTestId('course-steps')).toBeVisible();
+  await expect
+    .poll(async () => (await measureDiagram()).offsetRatio)
+    .toBeLessThan(0.12);
+  const expanded = await measureDiagram();
+  expect(expanded.left).toBeGreaterThanOrEqual(expanded.pane.x - 2);
+  expect(expanded.right).toBeLessThanOrEqual(expanded.pane.x + expanded.pane.width + 2);
+  expect(errors).toEqual([]);
+});
+
+test('course: lesson panel toggle stays visible and clickable after scrolling on mobile', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/learn/?lang=en&theme=light&lesson=2.1');
+  const frame = page.frameLocator('[data-testid="course-frame"]');
+  await expect(frame.locator('[data-node="cache"]')).toBeVisible({ timeout: 30_000 });
+
+  // Scroll down past the prose into the simulator area
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(200);
+
+  // Sticky top bar keeps the toggle button in the viewport and directly clickable
+  const toggle = page.getByTestId('course-panel-toggle');
+  await expect(toggle).toBeInViewport();
+  const box = (await toggle.boundingBox())!;
+  expect(box.y).toBeGreaterThanOrEqual(0);
+  expect(box.y + box.height).toBeLessThanOrEqual(60);
+
+  await toggle.click();
+  await expect(page.getByTestId('course-steps')).toBeHidden();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await noSideways(page);
+  expect(errors).toEqual([]);
+});
+
+test('course: lesson panel top bar never overflows around 721px in English or Chinese', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  for (const width of [719, 721, 800, 960, 961, 1025]) {
+    await page.setViewportSize({ width, height: 844 });
+    for (const lang of ['en', 'zh-TW'] as const) {
+      await page.goto(`/learn/?lang=${lang}&theme=light&lesson=2.1`);
+      await page.evaluate(() => localStorage.removeItem('loadsketch-course-panel'));
+      await page.goto(`/learn/?lang=${lang}&theme=light&lesson=2.1`);
+      const toggle = page.getByTestId('course-panel-toggle');
+      await expect(toggle).toBeVisible();
+      await noSideways(page);
+      const barRight = await page.locator('.course-bar').evaluate((el) => el.scrollWidth);
+      expect(barRight, `${width}px ${lang} expanded`).toBeLessThanOrEqual(width);
+
+      // Collapse and check again (includes step badge)
+      await toggle.click();
+      await expect(page.getByTestId('course-panel-step')).toBeVisible();
+      await noSideways(page);
+      const barRightCollapsed = await page.locator('.course-bar').evaluate((el) => el.scrollWidth);
+      expect(barRightCollapsed, `${width}px ${lang} collapsed`).toBeLessThanOrEqual(width);
+    }
+  }
   expect(errors).toEqual([]);
 });
 
