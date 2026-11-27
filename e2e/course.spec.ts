@@ -20,14 +20,15 @@ test('course: the table of contents lists 7 units and 34 lessons, unwritten ones
   await expect(page.locator('[data-testid^="course-lesson-"]')).toHaveCount(34);
   // lessons with a course file are links
   await expect(page.getByTestId('course-lesson-2.1')).toHaveAttribute('data-state', 'ready');
-  // 3.1 and 1.4 are written: links; 4.3 is not yet: grey, no link
+  // 3.1, 1.4, 4.3, and 6.5 are all written: links, no lessons remain coming soon
   await expect(page.getByTestId('course-lesson-3.1')).toHaveAttribute('data-state', 'ready');
   await expect(page.getByTestId('course-lesson-3.1').locator('a')).toHaveCount(1);
   await expect(page.getByTestId('course-lesson-1.4')).toHaveAttribute('data-state', 'ready');
   await expect(page.getByTestId('course-lesson-1.4').locator('a')).toHaveCount(1);
-  await expect(page.getByTestId('course-lesson-4.3')).toHaveAttribute('data-state', 'soon');
-  await expect(page.getByTestId('course-lesson-4.3').locator('a')).toHaveCount(0);
-  await expect(page.getByTestId('course-lesson-4.3')).toContainText('Coming soon');
+  await expect(page.getByTestId('course-lesson-4.3')).toHaveAttribute('data-state', 'ready');
+  await expect(page.getByTestId('course-lesson-4.3').locator('a')).toHaveCount(1);
+  await expect(page.getByTestId('course-lesson-6.5')).toHaveAttribute('data-state', 'ready');
+  await expect(page.locator('[data-testid^="course-lesson-"][data-state="soon"]')).toHaveCount(0);
   // the Chinese page translates the titles
   await page.getByTestId('course-lang').click();
   await expect(page.getByTestId('course-lesson-3.1')).toContainText('重試風暴');
@@ -1086,6 +1087,7 @@ test('course: 1.1 queues challenge auto-reset if entering while previous run is 
 });
 
 const WAVE2_BATCH1 = ['1.4', '2.3', '2.6', '3.4', '3.5', '5.3', '5.4', '5.5'] as const;
+const WAVE2_BATCH2 = ['4.3', '4.4', '4.5', '4.6', '6.3', '6.4', '6.5'] as const;
 
 test('course: Wave 2 Batch 1 lessons each open and complete their first run', async ({ page }) => {
   test.setTimeout(300_000);
@@ -1097,6 +1099,28 @@ test('course: Wave 2 Batch 1 lessons each open and complete their first run', as
     const frame = page.frameLocator('[data-testid="course-frame"]');
     await expect(frame.locator('[data-node]').first()).toBeVisible({ timeout: 30_000 });
     // Advance until the first run step, run it, and verify answers/measurements appear
+    for (let k = 0; k < 10; k++) {
+      const stepAttr = await page.getByTestId('course-step').getAttribute('data-step');
+      if (stepAttr?.endsWith(':run')) break;
+      await page.getByTestId('course-next').click();
+    }
+    await expect(page.getByTestId('course-step')).toHaveAttribute('data-step', /:run$/);
+    await page.getByTestId('course-run').click();
+    await expect(page.getByTestId('course-status')).toHaveAttribute('data-status', 'done', { timeout: 90_000 });
+    await expect(page.getByTestId('course-measured')).toBeVisible();
+  }
+  expect(errors).toEqual([]);
+});
+
+test('course: Wave 2 Batch 2 lessons and 6.5 guide each open and complete their first run', async ({ page }) => {
+  test.setTimeout(300_000);
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  for (const id of WAVE2_BATCH2) {
+    await page.goto(`/learn/?lang=en&speed=300&lesson=${id}`);
+    await expect(page.getByTestId('course-frame-skeleton')).toHaveCount(0, { timeout: 30_000 });
+    const frame = page.frameLocator('[data-testid="course-frame"]');
+    await expect(frame.locator('[data-node]').first()).toBeVisible({ timeout: 30_000 });
     for (let k = 0; k < 10; k++) {
       const stepAttr = await page.getByTestId('course-step').getAttribute('data-step');
       if (stepAttr?.endsWith(':run')) break;

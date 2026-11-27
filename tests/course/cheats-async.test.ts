@@ -6,7 +6,7 @@ import type { Design } from '../../src/schema/design.ts';
 import { judge, runOf as runOfLesson, type Challenge, type Lesson } from '../../src/learn/lesson.ts';
 import { COURSE } from '../../src/learn/course.ts';
 import type { RunData } from '../../src/learn/metrics.ts';
-import { design, runOf, setParam, setScenario, SLOW, type Change } from './run.ts';
+import { design, runOf, setEdge, setParam, setScenario, SLOW, type Change } from './run.ts';
 
 const clone = (d: Design): Design => JSON.parse(JSON.stringify(d));
 const without = (d: Design, id: string): Design => ({ ...d, nodes: d.nodes.filter((n) => n.id !== id), edges: d.edges.filter((e) => e.from !== id && e.to !== id) });
@@ -55,6 +55,7 @@ const PASSING: Record<string, Change[]> = {
   'fifo-poison/unblock': [setParam('q', 'groups', 256), setParam('q', 'visibilityTimeoutMs', 2000), setParam('q', 'maxReceives', 2)],
   'timeline-fanout/keep-up': [setParam('fanworker', 'instances', 6)],
   'saas-slack/break-the-loop': [setParam('bootlimit', 'ratePerSec', 600), setParam('bootlimit', 'burst', 600)],
+  'saas-stripe/contain-shard': [setEdge('docproxy', 'docdb', 'timeoutMs', 150)],
 };
 /** Share of queued messages neither done nor in a DLQ. */
 const unfinished = (run: RunData) => {
