@@ -311,6 +311,10 @@ describe('runs kept by page', () => {
 
     // Current step ran without its patch (still 1 server) -> no comparison
     expect(tryBaseline(step1, validPrev, step3, { design: oneServer, scenario: steady }, steady)).toBeUndefined();
+
+    // A scenario-editing try step (Scenario tab, no design patch) keeps prevRun as baseline even after editing scenario
+    const scenarioTry = { kind: 'try' as const, title: 'Compare without GC pauses', text: 'x', look: { tab: 'scenario' as const } };
+    expect(tryBaseline(step1, validPrev, scenarioTry, { design: oneServer, scenario: slow200 }, steady)).toBe(validPrev);
   });
 });
 

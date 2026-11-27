@@ -23,7 +23,7 @@ import type { FromCourse, ToCourse } from '../app/courseBridge.ts';
 import { ALL_LESSONS, UNITS, findLesson, nextReady, type CourseLesson } from './catalog.ts';
 import { EMPTY, PROGRESS_KEY, loadProgress, mergeStored, saveProgress, scoreOf, withAnswers, type LessonProgress, type Progress } from './progress.ts';
 import { INITIAL, runStep, takesGuesses, type RunEvent, type RunState } from './runState.ts';
-import { addRun, answerable, judgedOn, learnTicks, lookOf, nextTitle, opensCharts, patchFocus, clampStep, ctxKey, ctxOf, feedbackOf, pagesOf, tryBaseline, type Ctx, type Page, type PageRuns } from './steps.ts';
+import { addRun, answerable, judgedOn, learnTicks, lookOf, matchesStepRun, nextTitle, opensCharts, patchFocus, clampStep, ctxKey, ctxOf, feedbackOf, pagesOf, tryBaseline, type Ctx, type Page, type PageRuns } from './steps.ts';
 import { loadExample, loadScenario } from './examples.ts';
 import { readings, type Row } from './measures.ts';
 import { calcParts } from './calc.ts';
@@ -832,12 +832,13 @@ function LessonView({ entry, lesson, progress, update, lang, theme, openLesson, 
     setRunPages((x) => ({ ...x, [key]: r.page }));
     setPageRuns((x) => addRun(x, r.page, r.run));
     const p = latest.current.progress;
-    const ids = r.answers;
+    const matched = new Set(answerable(lesson, pages, r.page, r.ctx, p.guesses, r.run, scenarios[r.ctx.scenario]));
+    const ids = r.answers.filter((id) => matched.has(id));
     const answered = lesson.questions.filter((q) => ids.includes(q.id));
-    setAnswerRuns((a) => ({ ...a, ...Object.fromEntries(ids.map((id) => [id, r.run])) }));
+    if (ids.length > 0) setAnswerRuns((a) => ({ ...a, ...Object.fromEntries(ids.map((id) => [id, r.run])) }));
     // the right answers are kept with the progress (the score survives a reload, which has no
     // runs); the first run's answer stays
-    update(withAnswers(p, Object.fromEntries(answered.map((q) => [q.id, q.answer(r.run)]))));
+    if (answered.length > 0) update(withAnswers(p, Object.fromEntries(answered.map((q) => [q.id, q.answer(r.run)]))));
   };
   const onRunRef = useRef(onRun);
   onRunRef.current = onRun;
@@ -1151,6 +1152,11 @@ function LessonView({ entry, lesson, progress, update, lang, theme, openLesson, 
             </button>
           )}
           <RunButton status={status} clock={clock} finishing={finishing} onRun={startRun} onSkip={skipRun} />
+          {pageRuns.pages[i] && askedHere.length > 0 && answeredHere.length < askedHere.length && !matchesStepRun(page, pageRuns.pages[i].run, scenarios[ctx.scenario]) && (
+            <p className="mt-3 text-[14px]" style={{ color: 'var(--warn-ink)' }} data-testid="course-try-unmatched">
+              {t('Make this step’s change in the simulator and run again to reveal and score the answer.')}
+            </p>
+          )}
           {measuredHere(page.show)}
           {answers(runs[ctxKey(ctx)])}
         </>

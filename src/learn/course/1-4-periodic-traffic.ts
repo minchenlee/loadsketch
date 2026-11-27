@@ -146,7 +146,7 @@ const periodicTraffic: Lesson = {
           db: pct(run.result.nodes.db?.peakUtilization ?? 0),
         }),
       explain: tx(
-        'Each API instance runs a 120 ms stop-the-world garbage collection (GC) pause every 2 seconds (about 6% of the time). The 5 instances stagger their pauses so they do not freeze together, and least-connections load balancing steers new requests away from busy instances.\n\nHowever, any request already running on an instance when its GC pause begins stalls until the cleanup finishes. That lifts overall p99 latency above a pause-free run (compare with removing the GC pause event in the next step), even when average utilization and queue wait look tiny.',
+        'Each API instance runs a 120 ms stop-the-world garbage collection (GC) pause every 2 seconds (about 6% of the time). The 5 instances stagger their pauses so they do not freeze together, and least-connections load balancing steers new requests away from busy instances.\n\nHowever, any request already running on an instance when its GC pause begins stalls until the cleanup finishes. That lifts overall p99 latency above a pause-free run (compare by removing the GC pause event in an upcoming step), even when average utilization and queue wait look tiny.',
       ),
       look: { node: 'api' },
       explainFor: {
@@ -194,7 +194,7 @@ const periodicTraffic: Lesson = {
       kind: 'try',
       title: tx('Compare without GC pauses'),
       scenario: 'cron-jitter',
-      text: tx('Open the Scenario tab, delete the “Pause (GC)” event on the API server, and run again.\n\nHow much does p99 latency drop when the periodic 120 ms pauses are gone?'),
+      text: tx('Open the Scenario tab, delete the “Pause (GC)” event on the API server, and run again.\n\nHow much does p99 latency drop next to the previous run when the periodic 120 ms pauses are gone?'),
       look: { tab: 'scenario', panel: 'bottom' },
       show: ['p99', 'p50', 'failRate'],
     },

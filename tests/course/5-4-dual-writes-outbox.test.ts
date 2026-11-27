@@ -1,6 +1,8 @@
 // Lesson 5.4 (order-outbox with the order-outbox scenario). Every expected answer is read from a
 // run of the engine, never typed in.
 import { describe, expect, it } from 'vitest';
+import { EMPTY, withAnswers } from '../../src/course/progress.ts';
+import { answerable, ctxOf, pagesOf } from '../../src/course/steps.ts';
 import { COURSE_BY_ID } from '../../src/learn/course.ts';
 import { pageTries, patched } from './pageTries.ts';
 import { lessonRuns, runOf, setParam, SLOW } from './run.ts';
@@ -31,6 +33,30 @@ describe('dual writes and outbox lesson (5.4): questions', () => {
     expect(question('backlog').answer(outbox)).toBe('thousands');
     expect(question('outbox-cost').answer(outbox)).toBe('heavy');
     expect(question('outbox-cost').answer(run())).toBe('tiny');
+  }, SLOW);
+
+  it('outbox-cost is not revealed or scored by an outbox=off run on the Turn on the outbox step, and scores heavy once outbox=on runs', () => {
+    const pages = pagesOf(lesson);
+    const tryIdx = pages.findIndex((p) => p.kind === 'try' && p.patch?.some((x) => 'node' in x && x.node === 'api' && x.params.outbox === 'on'));
+    expect(tryIdx).toBeGreaterThan(0);
+    const ctx = ctxOf(lesson, pages, tryIdx);
+    const offRun = run();
+    const onRun = run(api('outbox', 'on'));
+    const guesses: Record<string, string> = { 'outbox-cost': 'heavy' };
+
+    const idsOff = answerable(lesson, pages, tryIdx, ctx, guesses, offRun, offRun.scenario);
+    expect(idsOff).not.toContain('outbox-cost');
+
+    let progress = { ...EMPTY, guesses };
+    const scoreIds = (ids: string[], r: typeof offRun) =>
+      Object.fromEntries(lesson.questions.filter((q) => ids.includes(q.id)).map((q) => [q.id, q.answer(r)]));
+    progress = withAnswers(progress, scoreIds(idsOff, offRun));
+    expect(progress.answers['outbox-cost']).toBeUndefined();
+
+    const idsOn = answerable(lesson, pages, tryIdx, ctx, guesses, onRun, onRun.scenario);
+    expect(idsOn).toContain('outbox-cost');
+    progress = withAnswers(progress, scoreIds(idsOn, onRun));
+    expect(progress.answers['outbox-cost']).toBe('heavy');
   }, SLOW);
 });
 

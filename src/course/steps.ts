@@ -45,14 +45,32 @@ const guessedOn = (lesson: Lesson, pages: Page[], from: number, to: number, ctx:
 
 /**
  * The questions a run started on page `i` answers: those guessed on a page before it that read
- * the run's example and scenario. A later guess on the same example (lessons 2.4, 2.5: guess what
- * a change does, then try it) waits for a run on its own page or after. When page `i` is a guess
- * page, its questions that already have a guess count too (`guesses`): the simulator has its own
- * Run button, and a run there before Next answers them; a question with no guess yet stays open.
+ * the run's example and scenario. A later guess on the same example (lessons 2.4, 2.5, 5.4: guess
+ * what a change does, then try it) waits for a run on its own page or after. When page `i` is a
+ * guess page, its questions that already have a guess count too (`guesses`): the simulator has its
+ * own Run button, and a run there before Next answers them; a question with no guess yet stays open.
+ *
+ * When `run` is provided (when a run finishes), any question whose feedback step is a `try` step
+ * with a `patch` is answered only if `run` matches that step's required patch and scenario, so
+ * running before applying the step's change never reveals or locks the wrong score.
  */
-export function answerable(lesson: Lesson, pages: Page[], i: number, ctx: Ctx, guesses: Record<string, string> = {}): string[] {
+export function answerable(
+  lesson: Lesson,
+  pages: Page[],
+  i: number,
+  ctx: Ctx,
+  guesses: Record<string, string> = {},
+  run?: { design: Design; scenario: Scenario },
+  expectedScenario?: Scenario,
+): string[] {
   const here = guessedOn(lesson, pages, i, i + 1, ctx).filter((id) => guesses[id] !== undefined);
-  return [...new Set([...guessedOn(lesson, pages, 0, i, ctx), ...here])];
+  const ids = [...new Set([...guessedOn(lesson, pages, 0, i, ctx), ...here])];
+  if (!run) return ids;
+  return ids.filter((id) => {
+    const owner = pages.find((_, k) => feedbackOf(lesson, pages, k).includes(id));
+    if (!owner || owner.kind !== 'try' || !owner.patch?.length) return true;
+    return matchesStepRun(owner, run, expectedScenario);
+  });
 }
 
 /** Where the simulator looks: a component to select and centre, a tab of its settings panel. */
@@ -162,6 +180,9 @@ export function tryBaseline<R extends { design: Design; scenario: Scenario }>(
 ): R | undefined {
   if (!prevRun || !matchesStepRun(prevPage, prevRun, expectedScenario)) return undefined;
   if (!currRun) return prevRun;
+  // A try step that directs the learner to the Scenario tab with no design patch intentionally
+  // edits the scenario (e.g., deleting a GC pause or staging a rollout) to compare against prevRun.
+  if (currPage.kind === 'try' && currPage.look?.tab === 'scenario' && !currPage.patch?.length) return prevRun;
   if (!matchesStepRun(currPage, currRun, expectedScenario)) return undefined;
   if (!sameScenario(prevRun.scenario, currRun.scenario)) return undefined;
   return prevRun;

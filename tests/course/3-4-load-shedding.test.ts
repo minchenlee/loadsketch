@@ -11,13 +11,23 @@ const shed = (v: number) => setParam('api', 'shedAt', v);
 const queue = (v: number) => setParam('api', 'queueLimit', v);
 
 describe('load shedding lesson (3.4): questions', () => {
-  it('shedAt 0.2 protects checkout and browsing while shedding about half of bot requests', () => {
+  it('shedAt 0.2 protects checkout and browsing while shedding ~17% of all requests (mostly bots)', () => {
     const base = run();
     expect(question('who-fails').answer(base)).toBe('none');
-    expect(question('bots-fail').answer(base)).toBe('half');
+    expect(question('bots-fail').answer(base)).toBe('some');
     expect(clientFailShare(base, 'shop')).toBe(0);
     expect(clientFailShare(base, 'browse')).toBe(0);
     expect(clientFailShare(base, 'bots')).toBeGreaterThan(0.45);
+  }, SLOW);
+
+  it('swapping priorities (bots normal, browse batch) reports overall shed share without claiming bots were shed', () => {
+    const swapped = run(setParam('bots', 'priority', 'normal'), setParam('browse', 'priority', 'batch'));
+    expect(clientFailShare(swapped, 'bots')).toBe(0);
+    expect(question('bots-fail').answer(swapped)).toBe('some');
+    const text = question('bots-fail').measured(swapped);
+    expect(text).toContain('17.');
+    expect(text).toContain('0.0%');
+    expect(text).not.toContain('51.');
   }, SLOW);
 
   it('turning shedAt off (0) hurts all three clients equally, records 0 shed rejections, and nearly doubles p99', () => {

@@ -5,11 +5,10 @@ import { errorsUnder, p99Under, pct } from '../lessonKit.ts';
 import { clientFailShare } from '../lessonKit2.ts';
 import type { RunData } from '../metrics.ts';
 
-/** Share of Crawler bot (batch) requests rejected specifically by priority load shedding (`shed`). */
-const botShedShare = (run: RunData): number => {
-  const bots = run.result.nodes.bots;
-  const shed = run.result.summary.fail.shed ?? 0;
-  return bots && bots.arrivals > 0 ? Math.min(1, shed / bots.arrivals) : 0;
+/** Share of all offered requests rejected by priority load shedding (`shed`). */
+const shedShare = (run: RunData): number => {
+  const n = run.result.summary.offered;
+  return n > 0 ? (run.result.summary.fail.shed ?? 0) / n : 0;
 };
 
 const clientUnder = (client: string, limit: number, text: string): Goal => ({
@@ -78,30 +77,31 @@ const loadShedding: Lesson = {
     {
       id: 'bots-fail',
       topic: 'queueing',
-      text: tx('Over the whole 60-second run (45 seconds at 600/s and 15 seconds at 1,800/s), what share of Crawler bot (batch) requests are shed?'),
+      text: tx('Over the whole 60-second run (45 seconds at 600/s and 15 seconds at 1,800/s), what share of all requests are rejected by priority load shedding (“shed”)?'),
       options: [
-        { id: 'few', text: tx('Under 20%') },
-        { id: 'half', text: tx('20% to 60%') },
-        { id: 'most', text: tx('Over 60%') },
+        { id: 'few', text: tx('Under 5%') },
+        { id: 'some', text: tx('5% to 25%') },
+        { id: 'most', text: tx('Over 25%') },
       ],
       answer: (run) => {
-        const b = botShedShare(run);
-        return b < 0.2 ? 'few' : b <= 0.6 ? 'half' : 'most';
+        const s = shedShare(run);
+        return s < 0.05 ? 'few' : s <= 0.25 ? 'some' : 'most';
       },
       measured: (run) =>
-        t('{s} of Crawler bot requests shed ({f} total bot failures)', {
-          s: pct(botShedShare(run)),
+        t('{s} of all requests were shed (Crawler bot total failures: {f})', {
+          s: pct(shedShare(run)),
           f: pct(clientFailShare(run, 'bots')),
         }),
-      explain: tx('During the 45 calm seconds, the API servers easily keep up, so the queue stays short and no bot requests are shed. During the 15-second spike, almost every bot request arrives while all slots are busy and the queue is at or above 20%, so it gets rejected with “shed” right away.\n\nRoughly half of all bot requests in the run are shed, absorbing the overload so shoppers are unaffected. If priority shedding is turned off, 0% are shed—instead, queue-full rejections hit Checkout, Browse, and bots alike.'),
+      explain: tx('The simulator counts “shed” rejections across all batch traffic combined. In this design, Crawler bot is the only batch client (1/3 of all traffic).\n\nDuring the 45 calm seconds, the queue stays short so no requests are shed. During the 15-second spike, almost every bot request arrives while all slots are busy and the queue is at or above 20%, so it is rejected with “shed” right away—shedding roughly one-sixth of all requests (about half of Crawler bot’s own traffic) so shoppers stay unaffected. If priority shedding is turned off, 0% are shed—instead, queue-full rejections hit Checkout, Browse, and bots alike.'),
       calc: [
-        tx('Calm 45 s: 200 bot requests/s × 45 s = 9,000 (none shed)'),
-        tx('Spike 15 s: 600 bot requests/s × 15 s = 9,000 (almost all shed)'),
-        tx('Simplified estimate: ~9,000 of 18,000 bot requests shed ≈ 50%'),
+        tx('Calm 45 s: 600 requests/s × 45 s = 27,000 (none shed)'),
+        tx('Spike 15 s: 1,800 requests/s × 15 s = 27,000 (~600/s batch requests shed ≈ 9,000)'),
+        tx('Simplified estimate: ~9,000 of 54,000 total requests shed ≈ 17% (about half of Crawler bot’s requests)'),
       ],
       look: { node: 'bots' },
       explainFor: {
-        few: tx('Fewer than 20% of bot requests failed because priority shedding was off or started too late, spreading the failures across all three clients instead.'),
+        few: tx('Under 5% of all requests were shed because priority shedding was off or started too late, spreading queue-full failures across all clients instead.'),
+        most: tx('Over 25% of all requests were shed because a larger share of traffic was tagged as batch or overload lasted longer.'),
       },
     },
   ],

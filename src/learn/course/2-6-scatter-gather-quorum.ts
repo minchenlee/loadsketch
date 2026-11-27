@@ -160,7 +160,7 @@ const lesson: Lesson = {
     {
       kind: 'try',
       title: tx('Answer with 15 of 16'),
-      text: tx('Select the connection from Search API to Search index and set “Quorum (copies to wait for)” to 15 (or use the button below), then run again.\n\nThe API now answers as soon as 15 of the 16 shards reply. How much does p99 drop, and what does the response give up?'),
+      text: tx('Select the connection from Search API to Search index and set “Quorum (copies to wait for)” to 15 (or use the button below), then run again.\n\nThe API now answers as soon as 15 of the 16 shards return a successful reply. How much does p99 drop, and what does the response give up?'),
       patch: [{ edge: 'api->index', set: { quorum: 15 } }],
       show: ['p99', 'p50', 'failRate'],
       look: { node: 'api' },
