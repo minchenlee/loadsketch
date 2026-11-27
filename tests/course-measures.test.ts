@@ -123,6 +123,15 @@ describe('course measures', () => {
     expect(readings(['util:nobody'], r(0.2))).toEqual([]);
   });
 
+  it('hitRatio:<id>: hit ratio of one specific cache, not the first node with hitRatio (like DNS)', () => {
+    const r = (cw: number) => run(10, 0, {}, { dns: { hitRatio: 0.95 }, cache_w: { hitRatio: cw } });
+    const row = readings(['hitRatio:cache_w'], r(0.38), r(0.82))[0];
+    expect(row).toMatchObject({ key: 'hitRatio:cache_w', before: '82%', now: '38%', who: 'CACHE_W', shown: '', change: 'worse' });
+    expect(row.label).toBe('Cache hit ratio of CACHE_W');
+    expect(measureOf('hitRatio:cache_w')).toBeDefined();
+    expect(readings(['hitRatio:nobody'], r(0.38))).toEqual([]);
+  });
+
   it('rejected and timedOut: failed requests split into turned away at once and timed out', () => {
     const r = (fail: Record<string, number>) => {
       const x = run(10, 0, {});

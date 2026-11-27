@@ -80,8 +80,8 @@ const splitBrain: Lesson = {
       text: tx('Suppose you turn on "Fence the old primary" on the database. Once west promotes at second 30, the old east primary refuses writes instead of letting them diverge.\n\nAcross the measured run (85 seconds after the 5-second warm-up), what share of all requests fail now?'),
       options: [
         { id: 'low', text: tx('Under 3%: only the brief failover wait fails') },
-        { id: 'mid', text: tx('5% to 12%: west wait plus 30 seconds of fenced east writes') },
-        { id: 'high', text: tx('More than 20%: both regions stop working') },
+        { id: 'mid', text: tx('3% to 12%: west wait plus 30 seconds of fenced east writes') },
+        { id: 'high', text: tx('Over 12%: far more of the run fails') },
       ],
       answer: (run) => {
         const e = failShareOf(run);
@@ -96,7 +96,7 @@ const splitBrain: Lesson = {
       explain: tx('Fencing eliminates all divergent writes, but it cannot heal the broken network. East users still cannot reach the new west primary, so the fenced east primary rejects their writes.\n\nThis is the core CAP trade-off during a partition: choose consistency (reject writes on the isolated side to avoid data corruption) or availability (keep taking writes and deal with split brain).'),
       explainFor: {
         low: tx('Few requests failed because fencing is off, so the old primary kept accepting writes silently—creating divergent writes instead of visible errors.'),
-        high: tx('More than 20% failed because another bottleneck or failure mode is dropping requests.'),
+        high: tx('Over 12% failed because another bottleneck or failure mode is dropping requests.'),
       },
       look: { node: 'db' },
     },
@@ -122,13 +122,13 @@ const splitBrain: Lesson = {
     tx('How a network partition triggers automatic failover on the isolated side'),
     tx('The difference between lost writes before failover and divergent writes after failover'),
     tx('How fencing stops split brain by rejecting writes on the old primary (consistency vs. availability)'),
-    tx('Why raising failover time shrinks split brain but increases timeouts and lost writes'),
+    tx('How delaying failover behaves differently during a partition versus a true primary crash'),
   ],
   learnAt: [1, 3, 5, 6],
   recap: [
     tx('Automatic failover during a network partition creates two primaries unless the old primary is fenced.'),
     tx('Fencing trades availability on the isolated side (rejected writes) for data consistency (zero divergent writes).'),
-    tx('Longer failover delays reduce false failovers, at the cost of more timeouts and lost writes if the primary really is gone.'),
+    tx('Delaying failover reduces false failovers, but the cost differs by failure mode: during a partition the old primary keeps taking writes (so more committed writes stay on the old side and are lost on promotion), whereas during a true primary crash it extends write unavailability (while lost writes depend only on replication lag at the moment of the crash).'),
   ],
   steps: [
     {
@@ -157,7 +157,7 @@ const splitBrain: Lesson = {
     {
       kind: 'try',
       title: tx('Wait longer before failover'),
-      text: tx('Reset "Fence the old primary" to "Off" and raise "Failover time" from 10 s to 30 s (or use the button below), then run again.\n\nHow does waiting 30 seconds before promoting change divergent writes, lost writes, and west timeouts?'),
+      text: tx('Reset "Fence the old primary" to "Off" and raise "Failover time" from 10 s to 30 s (or use the button below), then run again.\n\nBecause this is a partition (the east primary is still alive and taking writes), waiting 30 s lets more committed east writes pile up on the old side before west promotes—whereas if the primary had truly crashed, it would stop accepting writes immediately and waiting longer would mainly extend write unavailability. How does raising failover time to 30 s change divergent writes, lost writes, and west timeouts?'),
       patch: [{ node: 'db', params: { fencing: 'off', failoverS: 30 } }],
       look: { node: 'db' },
       show: ['failRate', 'timedOut', 'rejected'],

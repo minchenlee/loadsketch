@@ -30,6 +30,13 @@ describe('split brain lesson (4.3): questions', () => {
     expect(slower.result.nodes.db.lostWrites!).toBeGreaterThan(base.result.nodes.db.lostWrites!);
     expect(slower.result.summary.errorRate).toBeGreaterThan(base.result.summary.errorRate);
   }, SLOW);
+
+  it('fencing-errors option labels match its contiguous 3% and 12% scoring boundaries', () => {
+    const q = question('fencing-errors');
+    expect(q.options.find((o) => o.id === 'low')?.text).toContain('3%');
+    expect(q.options.find((o) => o.id === 'mid')?.text).toContain('3% to 12%');
+    expect(q.options.find((o) => o.id === 'high')?.text).toContain('12%');
+  });
 });
 
 describe('split brain lesson (4.3): challenge', () => {

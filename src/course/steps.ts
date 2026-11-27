@@ -68,8 +68,11 @@ export function answerable(
   if (!run) return ids;
   return ids.filter((id) => {
     const owner = pages.find((_, k) => feedbackOf(lesson, pages, k).includes(id));
-    if (!owner || owner.kind !== 'try' || !owner.patch?.length) return true;
-    return matchesStepRun(owner, run, expectedScenario);
+    if (!owner || owner.kind !== 'try') return true;
+    if (owner.patch?.length) return matchesStepRun(owner, run, expectedScenario);
+    // Scenario-editing try steps (Scenario tab, no design patch) only answer once the scenario was actually changed.
+    if (owner.look?.tab === 'scenario' && expectedScenario) return !sameScenario(run.scenario, expectedScenario);
+    return true;
   });
 }
 

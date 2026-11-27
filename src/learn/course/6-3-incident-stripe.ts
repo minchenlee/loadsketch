@@ -14,7 +14,7 @@ const stripeIncident: Lesson = {
   wave: 2,
   example: 'saas-stripe',
   scenario: 'saas-stripe',
-  intro: tx('Sometimes one broken piece is small—yet it drags down the whole system. On July 10, 2019, one database shard at Stripe stopped accepting writes, and most of the payments API went down with it.\n\nThis payments service is modeled on that outage, scaled down. It handles 1000 requests a second: 80% from live merchant servers (critical) and 20% from test-mode scripts (batch). Requests pass through rate and concurrency limiters, then the Payment API, which calls the DocDB proxy in front of a 4-shard database.\n\nAt second 20, shard 0’s primary becomes 300× slower for 27 seconds. The connection from DocDB proxy to DocDB has no timeout. Guess what happens, then press Run.'),
+  intro: tx('Sometimes one broken piece is small—yet it drags down the whole system. On July 10, 2019, Stripe’s public incident report described two periods of severe API degradation in which most API requests failed. The first ~27-minute degradation began when a database shard could not elect a primary and stopped accepting writes (the second period arose from interactions between remediation steps and configuration).\n\nThis simplified teaching model replays that first ~27-minute phase compressed into 27 seconds. It handles 1000 requests a second: 80% from live merchant servers (critical) and 20% from test-mode scripts (batch). Requests pass through rate limiters and a 150-slot per-user concurrency limiter, then the Payment API, which calls the DocDB proxy in front of a 4-shard database.\n\nAt second 20, shard 0’s primary becomes 300× slower for 27 seconds. Because the connection from DocDB proxy to DocDB has no timeout, every request waiting on shard 0 continues holding shared in-flight slots in the DocDB proxy, the Payment API, and the 150-slot concurrency limiter—blocking traffic headed for healthy shards 1–3 too. Guess what happens, then press Run.'),
   questions: [
     {
       id: 'shard-0-impact',
@@ -98,9 +98,14 @@ const stripeIncident: Lesson = {
       example: tx('One blocked exit lane backing up traffic across an entire highway interchange.'),
     },
     {
-      term: tx('Failure isolation (fault domain)'),
-      plain: tx('Keeping a failure contained to one shard or slice so healthy parts continue serving traffic.'),
-      example: tx('Circuit-protected outlets per room so one faulty appliance does not black out the whole house.'),
+      term: tx('Failure isolation'),
+      plain: tx('The practice of containing a fault—for example with short timeouts or bulkheads—so a broken part cannot exhaust shared resources needed by healthy parts.'),
+      example: tx('Putting a breaker on each kitchen appliance so one faulty toaster trips only its own outlet instead of darkening the whole house.'),
+    },
+    {
+      term: tx('Fault domain'),
+      plain: tx('The boundary of components or traffic slices that share a resource or failure mode and can fail together.'),
+      example: tx('All lights wired to the same circuit breaker: they belong to one fault domain because a single trip turns all of them off together.'),
     },
   ],
   learn: [
@@ -119,13 +124,13 @@ const stripeIncident: Lesson = {
     {
       kind: 'read',
       title: tx('The incident'),
-      text: tx('Most outages look big from the start. Sometimes, though, a single small shard stalls—and drags down healthy shards right beside it. That is a cascading failure.\n\nThis payments service is modeled on Stripe’s real outage of July 10, 2019, scaled down. It handles 1000 requests a second: 80% from live merchant servers (critical) and 20% from test-mode scripts (batch). Traffic flows through rate and concurrency limiters to the Payment API, then through a DocDB proxy to a 4-shard database.'),
+      text: tx('Most outages look big from the start. Sometimes, though, a single small shard stalls—and drags down healthy shards right beside it. That is a cascading failure.\n\nOn July 10, 2019, Stripe’s public incident report described two periods of severe API degradation in which most API requests failed; the first ~27-minute degradation started when a database shard could not elect a primary (a second period later stemmed from remediation and configuration interactions). This simplified teaching model replays that first phase compressed into 27 seconds at 1000 requests a second: 80% from live merchant servers (critical) and 20% from test-mode scripts (batch), flowing through rate limiters and a 150-slot per-user concurrency limiter to the Payment API, DocDB proxy, and a 4-shard database.'),
       key: tx('A slow shard with no timeout ties up shared slots and drags down healthy shards.'),
     },
     {
       kind: 'read',
       title: tx('The trigger: shard 0 stalls'),
-      text: tx('At second 20, the primary of shard 0 becomes 300× slower for 27 seconds (standing in for a shard that cannot elect a primary). Crucially, the connection from DocDB proxy to DocDB has no timeout.\n\nGuess how many requests fail across the run, and whether the card-network circuit breaker opens. Then press Run.'),
+      text: tx('At second 20, the primary of shard 0 becomes 300× slower for 27 seconds (standing in for a shard that cannot elect a primary). Crucially, the connection from DocDB proxy to DocDB has no timeout.\n\nEvery slow call to shard 0 stays open for seconds, holding a shared slot in the DocDB proxy, the Payment API, and the 150-slot per-user concurrency limiter. Once those shared slots fill up, the limiter rejects new requests—even those meant for healthy shards 1–3. Guess how many requests fail across the run, and whether the card-network circuit breaker opens. Then press Run.'),
       key: tx('Missing timeouts turn a single-shard stall into a system-wide outage.'),
     },
     { kind: 'guess', title: tx('Guess: blast radius'), questions: ['shard-0-impact', 'breaker-open'] },

@@ -3,7 +3,7 @@ import { tx } from '../../i18n/index.ts';
 import type { Lesson } from '../lesson.ts';
 
 const INTRO = tx(
-  'In real production systems, an alert (a page) only tells you what users feel—more errors or higher latency. It never points directly to the broken component.\n\nFollow a repeatable 4-step triage loop instead of guessing:\n1. Check the symptom and timeline: when did errors or p99 jump, and did they jump together?\n2. Find the bottleneck and failure reason: open only the most likely component metrics.\n3. Separate the symptom from the root cause: a busy API server is often a victim waiting on a slow database or retrying a dead cache.\n4. Apply the smallest fix and verify recovery: check that errors and latency drop without breaking other traffic.',
+  'In this set of on-call drills, every alert (a page) intentionally shows only what users feel—more errors or higher latency—and never names the broken component, so you practice diagnosing from evidence.\n\nFollow a repeatable 4-step triage loop instead of guessing:\n1. Check the symptom and timeline: when did errors or p99 jump, and did they jump together?\n2. Find the bottleneck and failure reason: open only the most likely component metrics.\n3. Separate the symptom from the root cause: a busy API server is often a victim waiting on a slow database or retrying a dead cache.\n4. Apply the smallest fix and verify recovery: check that errors and latency drop without breaking other traffic.',
 );
 
 const CLUES = tx(
@@ -40,10 +40,10 @@ const oncallDrills: Lesson = {
     },
   ],
   learn: [
-    tx('Why on-call alerts show user symptoms instead of the broken component'),
+    tx('How to start from user-facing symptom alerts when the faulty component is hidden in these drills'),
     tx('How to spot a partial failure where errors jump while average utilization stays low'),
     tx('How to match symptom patterns to failure families before inspecting metrics'),
-    tx('How to triage, isolate the root cause, and verify the smallest fix across 8 live incidents'),
+    tx('How to triage, isolate the root cause, and verify the smallest fix across 8 simulated on-call drills'),
   ],
   learnAt: [0, 1, 2, 3],
   recap: [

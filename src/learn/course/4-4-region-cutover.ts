@@ -9,7 +9,7 @@ import { hitRatio, ms, pct } from '../lessonKit.ts';
 const dbArrivals = (run: RunData) => run.result.nodes.db?.arrivals ?? 0;
 
 const INTRO = tx(
-  'Running your service in more than one region (data center) protects users when a whole data center has a problem or needs maintenance. During a region cutover, DNS shifts incoming user traffic from the active region to the standby region.\n\nIf the standby region’s cache starts empty, every read misses at first and falls back to the database—flooding the database right when you are trying to stay safe. To prevent that, caches can use cross-region cache replication: every cache write or delete in one region is copied asynchronously to the other region’s cache so it stays warm.\n\nHere, both us-east and us-west have 4 API servers and a 2-instance LRU cache (20,000 keys), while the single database lives in us-east (35 ms one-way across regions). Users send 400 requests/s (90% reads, 10% writes) over 60 seconds (5 s warmup, 55 s measured). At second 30, DNS shifts 100% of traffic from API (east) to API (west). Guess what happens, then press Run.',
+  'Running your service in more than one region (data center) protects users when a whole data center has a problem or needs maintenance. During a region cutover, DNS shifts incoming user traffic from the active region to the standby region.\n\nIf the standby region’s cache starts empty (a cold cache), reads miss at first and fall back to the database—adding extra load right when you are switching regions (and on a database already near its limit, that miss surge can push it into overload). To keep the standby cache warm ahead of time, caches can use cross-region cache replication: every cache write or delete in one region is copied asynchronously to the other region’s cache.\n\nHere, both us-east and us-west have 4 API servers and a 2-instance LRU cache holding 20,000 keys, while the single database lives in us-east (35 ms one-way across regions). Users send 400 requests/s (90% reads, 10% writes) over 60 seconds (5 s warmup, 55 s measured) across 5,000 popular-skewed (Zipf) keys—so a 20,000-key cache can hold the entire working set. During the first 30 seconds, API (east) runs ~10,800 reads through Cache (east) and replicates fills to Cache (west). At second 30, DNS shifts 100% of traffic from API (east) to API (west). Guess what happens, then press Run.',
 );
 
 const lesson: Lesson = {
@@ -27,9 +27,9 @@ const lesson: Lesson = {
   ],
   learnAt: [2, 3, 4, 5],
   recap: [
-    tx('Moving traffic to a cold region pushes cache misses onto the database; cross-region cache replication warms the standby cache ahead of time.'),
+    tx('Moving traffic to a cold region pushes extra cache-miss reads onto the database (dangerous when the database has little headroom); cross-region cache replication warms the standby cache ahead of time.'),
     tx('Even with a warm standby cache, cache misses and writes that cross regions to a single database pay the inter-region network delay.'),
-    tx('Clients cache DNS answers: a high resolver cache hit rate skips lookup delays, while DNS health-check failover only completes after the DNS TTL expires.'),
+    tx('Clients cache DNS answers: a high resolver cache hit rate skips lookup delays, whereas during unplanned DNS health-check failover (when DNS failover is enabled and a region goes down), cutover takes detection time plus DNS TTL.'),
   ],
   terms: [
     {
@@ -60,7 +60,7 @@ const lesson: Lesson = {
     {
       id: 'west-hit',
       topic: 'cache',
-      text: tx('At second 30, all 400 requests/s move at once from API (east) in us-east to API (west) in us-west. Because Cache (east) replicates every cache update and delete to Cache (west), what hit ratio does Cache (west) achieve over the run?'),
+      text: tx('There are 5,000 Zipf-skewed keys (most reads hit hot keys), and Cache (west) can store 20,000 keys. During the first 30 seconds, API (east) runs ~10,800 reads through Cache (east) and replicates every cache update and delete to Cache (west). When all 400 requests/s move to API (west) at second 30, what hit ratio does Cache (west) achieve over the run?'),
       options: [
         { id: 'cold', text: tx('Under 40%: it starts cold after the cutover') },
         { id: 'half', text: tx('40% to 70%: it warms up part way') },
@@ -131,26 +131,26 @@ const lesson: Lesson = {
       kind: 'run',
       title: tx('Run the region cutover'),
       look: { panel: 'bottom' },
-      show: ['hitRatio', 'p99', 'util:db'],
+      show: ['hitRatio:cache_w', 'p99', 'util:db'],
     },
     {
       kind: 'try',
       title: tx('Shrink the west cache'),
-      text: tx('Lower Cache (west) “Capacity (keys, LRU)” from 20000 to 500 and run again. Even with replication on, what happens to the west cache hit ratio, database load, and p99 when Cache (west) cannot hold the hot keys?'),
+      text: tx('Lower Cache (west) “Capacity (keys, LRU)” from 20000 to 500 and run again. Even with replication on, what happens to Cache (west) hit ratio, database load, and p99 when Cache (west) cannot hold the hot keys?'),
       patch: [{ node: 'cache_w', params: { capacityKeys: 500 } }],
-      show: ['hitRatio', 'p99', 'util:db'],
+      show: ['hitRatio:cache_w', 'p99', 'util:db'],
       look: { node: 'cache_w' },
     },
     {
       kind: 'read',
-      title: tx('Why misses and writes still cross regions'),
-      text: tx('Look at Database (east) in us-east. Even with a 20,000-key warm cache in us-west, every write (10% of traffic) and every cache miss still crosses from us-west to us-east—adding 35 ms each way (70 ms round-trip).\n\nWant to see what happens without replication at all? Try deleting the two connections between Cache (east) and Cache (west) on the canvas and running again: Cache (west) starts cold right after second 30 and database arrivals climb sharply until the cache warms up on its own.'),
+      title: tx('Cold-cache load vs. database overload'),
+      text: tx('Look at Database (east) in us-east. Even with a 20,000-key warm cache in us-west, every write (10% of traffic) and every cache miss still crosses from us-west to us-east—adding 35 ms each way (70 ms round-trip).\n\nNotice two separate effects of a cold cache. If you delete the two connections between Cache (east) and Cache (west) on the canvas and run again, Cache (west) starts cold at second 30 and sends extra miss reads to Database (east). In this lightly loaded example, Database (east) still has ample headroom (peak utilization stays around 4–5%), so extra cold-cache load alone does not overload it. On a tighter database already running near its limit, however, that same miss surge is what tips the database into overload.'),
       look: { node: 'db' },
     },
     {
       kind: 'try',
       title: tx('More DNS cache misses'),
-      text: tx('Reset Cache (west) “Capacity (keys, LRU)” to 20000, and lower DNS “Client cache hit rate” from 0.95 to 0.50. Run again: how much do extra 20 ms DNS lookups raise median (p50) and p99 latency?\n\nNote the difference: “Client cache hit rate” sets how many requests pay a DNS lookup, while “TTL” only governs how fast clients drop a dead target during DNS health-check failover (not a planned traffic shift, which updates weights live).'),
+      text: tx('Reset Cache (west) “Capacity (keys, LRU)” to 20000, and lower DNS “Client cache hit rate” from 95% to 50%. Run again: how much do extra 20 ms DNS lookups raise median (p50) and p99 latency?\n\nNote the difference: “Client cache hit rate” sets how many requests pay a DNS lookup. By contrast, during an unplanned outage with DNS health-check failover enabled (off by default here), total failover time equals health-check detection time plus DNS “TTL” (how long clients keep cached answers)—whereas a planned traffic shift updates weights live.'),
       patch: [
         { node: 'cache_w', params: { capacityKeys: 20000 } },
         { node: 'dns', params: { resolverCacheHit: 0.5 } },

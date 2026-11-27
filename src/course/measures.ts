@@ -202,6 +202,17 @@ const utilOf = (id: string): Measure => ({
   better: 'lower',
 });
 
+/** `hitRatio:<node id>`: cache hit ratio of one specific component (avoids picking DNS when a design has DNS and caches). */
+const hitRatioOf = (id: string): Measure => ({
+  label: tx('Cache hit ratio of {name}'),
+  of: (r) => {
+    const n = r.result.nodes[id];
+    return n && typeof n.hitRatio === 'number' ? { value: n.hitRatio, who: nameOf(n) } : null;
+  },
+  fmt: pct,
+  better: 'higher',
+});
+
 /** `busiestInstance:<node id>`: the busiest instance (or shard) of that component only, named like busiestInstance. */
 const busiestInstanceOf = (id: string): Measure => ({
   label: tx('Busiest instance of {name}'),
@@ -222,12 +233,14 @@ const failShareOf = (r: RunData, reasons: readonly string[]): Reading => {
   return { value: s.offered > 0 ? n / s.offered : 0 };
 };
 
-/** The measure for a key of a step's `show`, with its argument (clientFail:<id>, util:<id>); undefined for an unknown key. */
+/** The measure for a key of a step's `show`, with its argument (clientFail:<id>, util:<id>, hitRatio:<id>); undefined for an unknown key. */
 export function measureOf(key: string): Measure | undefined {
   const c = /^clientFail:(.+)$/.exec(key);
   if (c) return clientFail(c[1]);
   const u = /^util:(.+)$/.exec(key);
   if (u) return utilOf(u[1]);
+  const h = /^hitRatio:(.+)$/.exec(key);
+  if (h) return hitRatioOf(h[1]);
   const b = /^busiestInstance:(.+)$/.exec(key);
   if (b) return busiestInstanceOf(b[1]);
   return Object.hasOwn(MEASURES, key) ? MEASURES[key] : undefined;
@@ -259,7 +272,7 @@ const r0 = (r: RunData, key: string) => {
 /** A keyed measure names its component in the label: show only the rest of who (an instance), or nothing. */
 function shownOf(key: string, who: string | undefined, name: string | undefined): string | undefined {
   if (!who) return who;
-  if (/^(clientFail|util):/.test(key)) return '';
+  if (/^(clientFail|util|hitRatio):/.test(key)) return '';
   if (key.startsWith('busiestInstance:')) return name && who.startsWith(name) ? who.slice(name.length).trim() : who;
   return who;
 }

@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { COURSE_BY_ID } from '../../src/learn/course.ts';
 import { runOf as runOfLesson, stepsOf } from '../../src/learn/lesson.ts';
 import { TOPICS } from '../../src/learn/guessLog.ts';
-import { measureOf } from '../../src/course/measures.ts';
+import { measureOf, readings } from '../../src/course/measures.ts';
 import { KINDS } from '../../src/schema/kinds.ts';
 import { applyPatches } from '../../src/learn/oncall.ts';
 import { pageTries, patched } from './pageTries.ts';
@@ -23,6 +23,20 @@ describe('lesson 4.4: questions', () => {
     expect(r.result.summary.errorRate).toBe(0);
     expect(question('west-hit').answer(r)).toBe('warm');
     expect(question('cutover-p99').answer(r)).toBe('medium');
+  }, SLOW);
+
+  it('removing cache replication lowers cache_w hit ratio and raises db arrivals while db peak utilization stays low', () => {
+    const base = run();
+    const noRep = run({
+      key: 'remove-cache-rep',
+      apply: (d) => {
+        d.edges = d.edges.filter((e) => !((e.from === 'cache_e' && e.to === 'cache_w') || (e.from === 'cache_w' && e.to === 'cache_e')));
+      },
+    });
+    expect(noRep.result.nodes.cache_w.hitRatio!).toBeLessThan(base.result.nodes.cache_w.hitRatio!);
+    expect(noRep.result.nodes.db.arrivals).toBeGreaterThan(base.result.nodes.db.arrivals);
+    expect(noRep.result.nodes.db.peakUtilization!).toBeLessThan(0.1);
+    expect(lesson.intro).toMatch(/5,000|5000/);
   }, SLOW);
 });
 
@@ -47,6 +61,27 @@ describe('lesson 4.4: try steps', () => {
     const moreDnsMisses = run(patched(tries[1].stacked));
     expect(moreDnsMisses.result.summary.latencyMs.p50).toBeGreaterThan(base.result.summary.latencyMs.p50);
     expect(moreDnsMisses.result.summary.latencyMs.p99).toBeGreaterThan(base.result.summary.latencyMs.p99);
+  }, SLOW);
+
+  it('run and shrink-cache steps measure cache_w hit ratio (not DNS) and DNS try step uses percentages', () => {
+    const steps = stepsOf(lesson);
+    const runStep = steps.find((s) => s.kind === 'run')!;
+    const trySteps = steps.filter((s) => s.kind === 'try');
+    expect(runStep.kind === 'run' && runStep.show).toContain('hitRatio:cache_w');
+    expect(trySteps[0].show).toContain('hitRatio:cache_w');
+
+    const base = run();
+    const smallCache = run(patched(pageTries(lesson)[0].stacked));
+    const rows = readings(trySteps[0].show, smallCache, base);
+    const hitRow = rows.find((r) => r.key === 'hitRatio:cache_w');
+    expect(hitRow).toBeDefined();
+    expect(hitRow!.before).toBe('82%');
+    expect(hitRow!.now).toBe('38%');
+    expect(hitRow!.change).toBe('worse');
+
+    expect(trySteps[1].text).toContain('95%');
+    expect(trySteps[1].text).toContain('50%');
+    expect(trySteps[1].text).not.toContain('0.95');
   }, SLOW);
 });
 

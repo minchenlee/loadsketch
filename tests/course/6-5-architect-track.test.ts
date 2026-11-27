@@ -53,17 +53,29 @@ describe('guide 6.5: architect track', () => {
     expect(doubled.result.nodes.api.utilization!).toBeLessThan(base.result.nodes.api.utilization!);
   }, SLOW);
 
-  it('findLimitOf ceiling increases when API instances double from 3 to 6', () => {
+  it('findLimitOf ceiling increases when API instances double from 3 to 6, and API remains the bottleneck', () => {
     const baseDesign = structuredClone(design('three-tier'));
     const doubledDesign = structuredClone(design('three-tier'));
     setParam('api', 'instances', 6).apply(doubledDesign, scenario('steady'));
     const baseScenario = scenario('steady');
+    const opts = { slo: { ...DEFAULT_SLO, drainS: 20 }, measureS: 20, maxRps: 4096 };
 
-    const baseLimit = findLimitOf(baseDesign, baseScenario, { slo: DEFAULT_SLO, maxRps: 4096 });
-    const doubledLimit = findLimitOf(doubledDesign, baseScenario, { slo: DEFAULT_SLO, maxRps: 8192 });
+    const baseLimit = findLimitOf(baseDesign, baseScenario, opts);
+    const doubledLimit = findLimitOf(doubledDesign, baseScenario, opts);
 
     expect(baseLimit.holdsRps).toBeDefined();
     expect(doubledLimit.holdsRps).toBeDefined();
     expect(doubledLimit.holdsRps!).toBeGreaterThan(baseLimit.holdsRps!);
+    expect(baseLimit.bottleneck).toBe('api');
+    expect(doubledLimit.bottleneck).toBe('api');
   }, SLOW);
+
+  it('CLI guidance avoids passing peak traffic with --find-limit, points to web Find limit assumptions, and clarifies estimate-only assumptions', () => {
+    const allStepText = stepsOf(lesson)
+      .map((s) => ('text' in s && s.text ? s.text : ''))
+      .join('\n');
+    expect(allStepText).not.toMatch(/Add --answers answers\.json to supply values Terraform does not know \(such as peak traffic/);
+    expect(allStepText).toMatch(/estimate/i);
+    expect(allStepText).toMatch(/Find limit[\s\S]*assumptions/i);
+  });
 });

@@ -39,6 +39,15 @@ describe('lesson 4.5: questions', () => {
     expect(blindChecks(raised)).toBe(0);
     expect(failShareOf(raised)).toBeLessThan(0.25);
   }, SLOW);
+
+  it('blind-autoscaler still scales when an occasional check returns in time, and lesson prose avoids claiming zero scaling or per-check boot calls', () => {
+    const base = blindRun();
+    expect(blindChecks(base)).toBeGreaterThan(5);
+    expect(base.result.nodes.api.autoscale?.max ?? 0).toBeGreaterThan(4);
+    const bootOpt = question('boot-fails').options.find((o) => o.id === 'many')!;
+    expect(bootOpt.text).not.toContain('every check');
+    expect(question('blind-checks').explain).not.toContain('does nothing');
+  }, SLOW);
 });
 
 describe('lesson 4.5: challenge', () => {

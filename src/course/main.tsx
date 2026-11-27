@@ -1071,7 +1071,9 @@ function LessonView({ entry, lesson, progress, update, lang, theme, openLesson, 
               <Prose text={t(page.key)} className="text-[16px]" />
             </div>
           )}
-          {i === 0 && <p className="course-prose muted mt-3 text-[15px]">{t('How a lesson goes: guess the answers first, then run the simulator. The answers are read from that run. Then change the design to pass the challenges.')}</p>}
+          {i === 0 && (lesson.questions.length > 0 || lesson.challenges.length > 0) && (
+            <p className="course-prose muted mt-3 text-[15px]">{t('How a lesson goes: guess the answers first, then run the simulator. The answers are read from that run. Then change the design to pass the challenges.')}</p>
+          )}
         </>
       );
       break;
@@ -1152,11 +1154,15 @@ function LessonView({ entry, lesson, progress, update, lang, theme, openLesson, 
             </button>
           )}
           <RunButton status={status} clock={clock} finishing={finishing} onRun={startRun} onSkip={skipRun} />
-          {pageRuns.pages[i] && askedHere.length > 0 && answeredHere.length < askedHere.length && !matchesStepRun(page, pageRuns.pages[i].run, scenarios[ctx.scenario]) && (
-            <p className="mt-3 text-[14px]" style={{ color: 'var(--warn-ink)' }} data-testid="course-try-unmatched">
-              {t('Make this step’s change in the simulator and run again to reveal and score the answer.')}
-            </p>
-          )}
+          {pageRuns.pages[i] &&
+            askedHere.length > 0 &&
+            answeredHere.length < askedHere.length &&
+            (!matchesStepRun(page, pageRuns.pages[i].run, scenarios[ctx.scenario]) ||
+              (page.look?.tab === 'scenario' && !page.patch?.length && !!scenarios[ctx.scenario] && sameScenario(pageRuns.pages[i].run.scenario, scenarios[ctx.scenario]))) && (
+              <p className="mt-3 text-[14px]" style={{ color: 'var(--warn-ink)' }} data-testid="course-try-unmatched">
+                {t('Make this step’s change in the simulator and run again to reveal and score the answer.')}
+              </p>
+            )}
           {measuredHere(page.show)}
           {answers(runs[ctxKey(ctx)])}
         </>

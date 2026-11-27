@@ -75,7 +75,7 @@ const lesson: Lesson = {
       options: [
         { id: 'none', text: tx('0: existing servers share their config') },
         { id: 'few', text: tx('1 to 3: only the first server fails') },
-        { id: 'many', text: tx('4 or more: every check keeps hitting the broken provisioning service') },
+        { id: 'many', text: tx('4 or more: new servers keep failing and retrying the broken provisioning service') },
       ],
       answer: (run) => {
         const n = bootFails(run);
@@ -104,7 +104,7 @@ const lesson: Lesson = {
       options: [
         { id: 'all', text: tx('All checks succeed: control calls bypass timeouts') },
         { id: 'some', text: tx('1 to 5 checks fail before the autoscaler switches to a backup') },
-        { id: 'many', text: tx('More than 5 checks go blind, freezing autoscaling during the outage') },
+        { id: 'many', text: tx('More than 5 checks go blind, skipping scaling whenever a check fails') },
       ],
       answer: (run) => {
         const b = blindChecks(run);
@@ -112,11 +112,11 @@ const lesson: Lesson = {
       },
       measured: (run) => t('{n} blind checks ({p} requests failed)', { n: blindChecks(run), p: pct(failShareOf(run)) }),
       calc: [
-        tx('Metrics service slows from 20 ms to 2000 ms, exceeding the 1000 ms control timeout'),
-        tx('60 s outage ÷ 5 s check interval ≈ 11 to 12 checks'),
+        tx('Metrics service slows from 20 ms to ~2000 ms on average, exceeding the 1000 ms control timeout on most checks'),
+        tx('60 s outage ÷ 5 s check interval ≈ 12 checks during the slowdown'),
       ],
       explain: tx(
-        'Every 5 s check times out at 1000 ms while the metrics service takes ~2000 ms to answer. When a control call fails, the autoscaler goes blind and skips scaling for that interval.\n\nFor the entire 60 s slowdown, the autoscaler does nothing—leaving the original 4 servers to fail a large share of user traffic (see Measured above).',
+        'Because 2000 ms is the mean service time (varying from call to call), most 5 s checks time out at 1000 ms. Whenever a control call fails, the autoscaler goes blind and skips that scaling decision (only an occasional faster reply lets a check get through).\n\nMissing almost every check during the 60 s slowdown leaves capacity far below demand, causing the API servers to fail a large share of user traffic (see Measured above).',
       ),
       explainFor: {
         all: tx('Zero blind checks: the control timeout was long enough for slow metrics to arrive, or the control dependency was removed.'),

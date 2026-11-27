@@ -63,4 +63,19 @@ describe('Stripe 2019 incident replay lesson (6.3)', () => {
     expect(steps[0].kind === 'read' && steps[0].key).toBeTruthy();
     for (const s of steps) expect(s.title).toBeTruthy();
   });
+
+  it('separates Failure isolation from Fault domain, explains shared slots before guessing, and scopes the incident accurately', () => {
+    const terms = (lesson.terms ?? []).map((x) => x.term);
+    expect(terms).toContain('Failure isolation');
+    expect(terms).toContain('Fault domain');
+    expect(terms).not.toContain('Failure isolation (fault domain)');
+    expect(lesson.intro).not.toContain('most of the payments API went down');
+    expect(lesson.intro).not.toContain('scaled down');
+    const preGuessText = stepsOf(lesson)
+      .slice(0, 2)
+      .map((s) => ('text' in s && s.text ? s.text : ''))
+      .join('\n');
+    expect(preGuessText).toMatch(/150/);
+    expect(preGuessText.toLowerCase()).toMatch(/slot/);
+  });
 });
