@@ -54,6 +54,29 @@ const guessedOn = (lesson: Lesson, pages: Page[], from: number, to: number, ctx:
  * with a `patch` is answered only if `run` matches that step's required patch and scenario, so
  * running before applying the step's change never reveals or locks the wrong score.
  */
+/**
+ * Whether a scenario-editing `try` step (Scenario tab, no design patch) has had its required
+ * scenario edit applied: the scenario must differ from `expectedScenario`, and when the starting
+ * scenario is a 1-wave rollout without an automatic rollback threshold (e.g. lesson 4.6's global
+ * push), the edited rollout must set both multiple waves and a rollback threshold (`haltAt`) so
+ * a partial edit (waves only, missing threshold) does not reveal and lock the wrong score.
+ */
+export function matchesScenarioEdit(
+  page: Page,
+  run: { design: Design; scenario: Scenario },
+  expectedScenario?: Scenario,
+): boolean {
+  if (page.kind !== 'try' || page.look?.tab !== 'scenario' || page.patch?.length || !expectedScenario) return true;
+  if (sameScenario(run.scenario, expectedScenario)) return false;
+  const baseRollout = expectedScenario.events?.find((e) => e.type === 'rollout');
+  if (baseRollout && baseRollout.type === 'rollout' && (baseRollout.waves ?? 1) === 1 && baseRollout.haltAt === undefined) {
+    const curRollout = run.scenario.events?.find((e) => e.type === 'rollout');
+    if (!curRollout || curRollout.type !== 'rollout') return false;
+    return (curRollout.waves ?? 1) > 1 && curRollout.haltAt !== undefined;
+  }
+  return true;
+}
+
 export function answerable(
   lesson: Lesson,
   pages: Page[],
@@ -70,8 +93,7 @@ export function answerable(
     const owner = pages.find((_, k) => feedbackOf(lesson, pages, k).includes(id));
     if (!owner || owner.kind !== 'try') return true;
     if (owner.patch?.length) return matchesStepRun(owner, run, expectedScenario);
-    // Scenario-editing try steps (Scenario tab, no design patch) only answer once the scenario was actually changed.
-    if (owner.look?.tab === 'scenario' && expectedScenario) return !sameScenario(run.scenario, expectedScenario);
+    if (owner.look?.tab === 'scenario' && expectedScenario) return matchesScenarioEdit(owner, run, expectedScenario);
     return true;
   });
 }

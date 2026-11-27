@@ -25,11 +25,11 @@ const lesson: Lesson = {
     tx('Understand why cross-region database calls raise tail latency even with a warm cache'),
     tx('Know how DNS caching (resolver hit rate and DNS TTL) shapes lookup latency and failover speed'),
   ],
-  learnAt: [2, 3, 4, 5],
+  learnAt: [2, 3, 5, 6],
   recap: [
     tx('Moving traffic to a cold region pushes extra cache-miss reads onto the database (dangerous when the database has little headroom); cross-region cache replication warms the standby cache ahead of time.'),
     tx('Even with a warm standby cache, cache misses and writes that cross regions to a single database pay the inter-region network delay.'),
-    tx('Clients cache DNS answers: a high resolver cache hit rate skips lookup delays, whereas during unplanned DNS health-check failover (when DNS failover is enabled and a region goes down), cutover takes detection time plus DNS TTL.'),
+    tx('Clients cache DNS answers: a high resolver cache hit rate skips lookup delays. During unplanned DNS health-check failover (when enabled and the standby region has a non-zero weight), health checks detect the outage after about detectS seconds, new DNS queries immediately get the healthy region, and cached clients shift gradually over the DNS TTL.'),
   ],
   terms: [
     {
@@ -114,6 +114,36 @@ const lesson: Lesson = {
         slow: tx('p99 climbed over 150 ms because extra cache misses or DNS lookups added delay on top of cross-region database calls.'),
       },
     },
+    {
+      id: 'cold-db',
+      topic: 'cache',
+      text: tx('Suppose you remove cross-region cache replication (delete the two connections between Cache (east) and Cache (west)) so Cache (west) starts completely cold at second 30. Before Cache (west) warms back up, does Database (east) overload?'),
+      options: [
+        { id: 'calm', text: tx('No: database arrivals climb, but peak database utilization stays low (under 20%)') },
+        { id: 'busy', text: tx('It gets busy (20% to 75% peak utilization), without saturating') },
+        { id: 'overload', text: tx('Yes: peak database utilization exceeds 75% and saturates') },
+      ],
+      answer: (run) => {
+        const u = run.result.nodes.db?.peakUtilization ?? 0;
+        return u < 0.2 ? 'calm' : u <= 0.75 ? 'busy' : 'overload';
+      },
+      measured: (run) =>
+        t('Database peak utilization: {u}; arrivals: {db}; west cache hit ratio: {hw}', {
+          u: pct(run.result.nodes.db?.peakUtilization ?? 0),
+          db: dbArrivals(run).toLocaleString('en-US'),
+          hw: pct(hitRatio(run, 'cache_w')),
+        }),
+      calc: [
+        tx('Database (east) has 32 connections at 4 ms mean service time (~8,000 queries/s ceiling)'),
+        tx('Even if 100% of 400 requests/s miss the cold cache at second 30, 400/s is only ~5% of the database ceiling'),
+      ],
+      explain: tx('Notice two separate effects of a cold cache. Without replication, Cache (west) starts empty at second 30 and sends extra miss reads to Database (east), so database arrivals climb sharply.\n\nIn this lightly loaded design, however, Database (east) still has ample headroom, so peak utilization stays well below 20% (see Measured above). On a tighter database already running near its limit, that same cold-cache miss surge is what tips the database into overload.'),
+      look: { node: 'db' },
+      explainFor: {
+        busy: tx('Database (east) got noticeably busier (20% to 75% peak utilization) as cold-cache misses landed on it.'),
+        overload: tx('Database (east) overloaded past 75% peak utilization because its headroom was too small to absorb the cold-cache miss surge.'),
+      },
+    },
   ],
   // No judged challenge: the region-cutover example already has cross-region cache replication
   // enabled with 0% errors, and dns.ttlS only applies to DNS health-check failover (down/up events),
@@ -141,16 +171,19 @@ const lesson: Lesson = {
       show: ['hitRatio:cache_w', 'p99', 'util:db'],
       look: { node: 'cache_w' },
     },
+    { kind: 'guess', title: tx('Guess: cold cutover without replication'), questions: ['cold-db'] },
     {
-      kind: 'read',
-      title: tx('Cold-cache load vs. database overload'),
-      text: tx('Look at Database (east) in us-east. Even with a 20,000-key warm cache in us-west, every write (10% of traffic) and every cache miss still crosses from us-west to us-east—adding 35 ms each way (70 ms round-trip).\n\nNotice two separate effects of a cold cache. If you delete the two connections between Cache (east) and Cache (west) on the canvas and run again, Cache (west) starts cold at second 30 and sends extra miss reads to Database (east). In this lightly loaded example, Database (east) still has ample headroom (peak utilization stays around 4–5%), so extra cold-cache load alone does not overload it. On a tighter database already running near its limit, however, that same miss surge is what tips the database into overload.'),
+      kind: 'try',
+      title: tx('Remove cache replication'),
+      text: tx('First, reset Cache (west) “Capacity (keys, LRU)” back to 20000 (or use the button below). Next, delete the two connections between Cache (east) and Cache (west) on the canvas, then press Run.\n\nWatch Database (east) peak utilization and arrivals as Cache (west) starts cold: does the extra miss load overload Database (east) here, and when would a cold cache tip a database over its limit?'),
+      patch: [{ node: 'cache_w', params: { capacityKeys: 20000 } }],
+      show: ['hitRatio:cache_w', 'util:db', 'p99'],
       look: { node: 'db' },
     },
     {
       kind: 'try',
       title: tx('More DNS cache misses'),
-      text: tx('Reset Cache (west) “Capacity (keys, LRU)” to 20000, and lower DNS “Client cache hit rate” from 95% to 50%. Run again: how much do extra 20 ms DNS lookups raise median (p50) and p99 latency?\n\nNote the difference: “Client cache hit rate” sets how many requests pay a DNS lookup. By contrast, during an unplanned outage with DNS health-check failover enabled (off by default here), total failover time equals health-check detection time plus DNS “TTL” (how long clients keep cached answers)—whereas a planned traffic shift updates weights live.'),
+      text: tx('Ensure Cache (west) “Capacity (keys, LRU)” is 20000 and lower DNS “Client cache hit rate” from 95% to 50% (or use the button below). Run again: how much do extra 20 ms DNS lookups raise median (p50) and p99 latency?\n\nNote how DNS caching differs from failover: “Client cache hit rate” sets how many requests pay a DNS lookup. During an unplanned outage with DNS health-check failover enabled (off by default here), health checks probe every second and remove a failed region after about detectS seconds; new DNS queries immediately get the healthy region (provided the standby region has a non-zero weight—if its weight is 0, removing east sends no traffic to west), while clients holding cached answers shift gradually over the DNS TTL.'),
       patch: [
         { node: 'cache_w', params: { capacityKeys: 20000 } },
         { node: 'dns', params: { resolverCacheHit: 0.5 } },

@@ -61,10 +61,18 @@ describe('bad deploys lesson (4.6): global push vs canary', () => {
     const unedited = answerable(lesson, pages, tryIdx, ctx, guesses, base, base.scenario);
     expect(unedited).not.toContain('canary-errors');
     expect(unedited).not.toContain('rollback-time');
-    // Edited 5-wave canary scenario reveals and scores both
+    // Setting 5 waves WITHOUT a rollback threshold must also NOT reveal or lock scores
+    const fiveNoHalt = run(canary(5));
+    const partial = answerable(lesson, pages, tryIdx, ctx, guesses, fiveNoHalt, base.scenario);
+    expect(partial).not.toContain('canary-errors');
+    expect(partial).not.toContain('rollback-time');
+    // Edited 5-wave canary scenario WITH rollback threshold reveals and scores both
     const edited = answerable(lesson, pages, tryIdx, ctx, guesses, fiveWave, base.scenario);
     expect(edited).toContain('canary-errors');
     expect(edited).toContain('rollback-time');
+    // Option labels match contiguous 5% and 35% boundaries
+    const midOpt = question('canary-errors').options.find((o) => o.id === 'mid')!;
+    expect(midOpt.text).toContain('5% to 35%');
   }, SLOW);
 
   it('staging 4 waves without automatic rollback still pushes to every instance and fails over 50%', () => {

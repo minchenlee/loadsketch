@@ -78,4 +78,12 @@ describe('guide 6.5: architect track', () => {
     expect(allStepText).toMatch(/estimate/i);
     expect(allStepText).toMatch(/Find limit[\s\S]*assumptions/i);
   });
+
+  it('CLI --find-limit guidance does not suggest setting read ratio via --answers without traffic', () => {
+    const cliStep = stepsOf(lesson)[1];
+    const text = 'text' in cliStep && cliStep.text ? cliStep.text : '';
+    expect(text).not.toMatch(/such as read ratio/i);
+    expect(text).toMatch(/traffic/i);
+    expect(text).toMatch(/--simulate/);
+  });
 });

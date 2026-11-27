@@ -76,7 +76,7 @@ const globalBadDeploys: Lesson = {
       text: tx('Now suppose you switch the deploy from 1 wave to 5 waves (10 s watch per wave) with a 5% automatic rollback threshold. Compared with the 1-wave global push, what share of all requests fail across the whole run?'),
       options: [
         { id: 'tiny', text: tx('Under 5%: more than 10× fewer total failed requests than a 1-wave global push') },
-        { id: 'mid', text: tx('10% to 35%: about half as many failures') },
+        { id: 'mid', text: tx('5% to 35%: much lower than a 1-wave global push, though still substantial') },
         { id: 'high', text: tx('Over 35%: close to a 1-wave global push') },
       ],
       answer: (run: RunData) => {

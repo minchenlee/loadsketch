@@ -38,6 +38,20 @@ describe('lesson 4.4: questions', () => {
     expect(noRep.result.nodes.db.peakUtilization!).toBeLessThan(0.1);
     expect(lesson.intro).toMatch(/5,000|5000/);
   }, SLOW);
+
+  it('cold-db predicts database stays calm without cache replication and DNS failover prose avoids detectS + TTL equality', () => {
+    const noRep = run({
+      key: 'remove-cache-rep',
+      apply: (d) => {
+        d.edges = d.edges.filter((e) => !((e.from === 'cache_e' && e.to === 'cache_w') || (e.from === 'cache_w' && e.to === 'cache_e')));
+      },
+    });
+    expect(question('cold-db').answer(noRep)).toBe('calm');
+    const allText = [...(lesson.recap ?? []), ...stepsOf(lesson).map((s) => ('text' in s && s.text ? s.text : ''))].join('\n');
+    expect(allText).not.toMatch(/equals health-check detection time plus|takes detection time plus/i);
+    expect(allText).toMatch(/gradually/i);
+    expect(allText).toMatch(/weight/i);
+  }, SLOW);
 });
 
 describe('lesson 4.4: try steps', () => {
@@ -51,14 +65,14 @@ describe('lesson 4.4: try steps', () => {
   it('shrinking cache_w lowers hit ratio and raises p99; lowering DNS cache hit raises p50 and p99', () => {
     const base = run();
     const tries = pageTries(lesson);
-    expect(tries).toHaveLength(2);
+    expect(tries).toHaveLength(3);
 
     const smallCache = run(patched(tries[0].stacked));
     expect(smallCache.result.nodes.cache_w.hitRatio!).toBeLessThan(0.4);
     expect(smallCache.result.nodes.db.arrivals).toBeGreaterThan(base.result.nodes.db.arrivals);
     expect(smallCache.result.summary.latencyMs.p99).toBeGreaterThan(base.result.summary.latencyMs.p99);
 
-    const moreDnsMisses = run(patched(tries[1].stacked));
+    const moreDnsMisses = run(patched(tries[2].stacked));
     expect(moreDnsMisses.result.summary.latencyMs.p50).toBeGreaterThan(base.result.summary.latencyMs.p50);
     expect(moreDnsMisses.result.summary.latencyMs.p99).toBeGreaterThan(base.result.summary.latencyMs.p99);
   }, SLOW);
@@ -79,9 +93,10 @@ describe('lesson 4.4: try steps', () => {
     expect(hitRow!.now).toBe('38%');
     expect(hitRow!.change).toBe('worse');
 
-    expect(trySteps[1].text).toContain('95%');
-    expect(trySteps[1].text).toContain('50%');
-    expect(trySteps[1].text).not.toContain('0.95');
+    const dnsTry = trySteps[trySteps.length - 1];
+    expect(dnsTry.text).toContain('95%');
+    expect(dnsTry.text).toContain('50%');
+    expect(dnsTry.text).not.toContain('0.95');
   }, SLOW);
 });
 

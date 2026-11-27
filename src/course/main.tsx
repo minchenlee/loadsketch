@@ -23,7 +23,7 @@ import type { FromCourse, ToCourse } from '../app/courseBridge.ts';
 import { ALL_LESSONS, UNITS, findLesson, nextReady, type CourseLesson } from './catalog.ts';
 import { EMPTY, PROGRESS_KEY, loadProgress, mergeStored, saveProgress, scoreOf, withAnswers, type LessonProgress, type Progress } from './progress.ts';
 import { INITIAL, runStep, takesGuesses, type RunEvent, type RunState } from './runState.ts';
-import { addRun, answerable, judgedOn, learnTicks, lookOf, matchesStepRun, nextTitle, opensCharts, patchFocus, clampStep, ctxKey, ctxOf, feedbackOf, pagesOf, tryBaseline, type Ctx, type Page, type PageRuns } from './steps.ts';
+import { addRun, answerable, judgedOn, learnTicks, lookOf, matchesScenarioEdit, matchesStepRun, nextTitle, opensCharts, patchFocus, clampStep, ctxKey, ctxOf, feedbackOf, pagesOf, tryBaseline, type Ctx, type Page, type PageRuns } from './steps.ts';
 import { loadExample, loadScenario } from './examples.ts';
 import { readings, type Row } from './measures.ts';
 import { calcParts } from './calc.ts';
@@ -1158,7 +1158,7 @@ function LessonView({ entry, lesson, progress, update, lang, theme, openLesson, 
             askedHere.length > 0 &&
             answeredHere.length < askedHere.length &&
             (!matchesStepRun(page, pageRuns.pages[i].run, scenarios[ctx.scenario]) ||
-              (page.look?.tab === 'scenario' && !page.patch?.length && !!scenarios[ctx.scenario] && sameScenario(pageRuns.pages[i].run.scenario, scenarios[ctx.scenario]))) && (
+              !matchesScenarioEdit(page, pageRuns.pages[i].run, scenarios[ctx.scenario])) && (
               <p className="mt-3 text-[14px]" style={{ color: 'var(--warn-ink)' }} data-testid="course-try-unmatched">
                 {t('Make this step’s change in the simulator and run again to reveal and score the answer.')}
               </p>

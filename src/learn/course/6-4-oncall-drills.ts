@@ -47,7 +47,7 @@ const oncallDrills: Lesson = {
   ],
   learnAt: [0, 1, 2, 3],
   recap: [
-    tx('A page gives you symptoms, not the cause: check the timeline, inspect metrics selectively, and separate victims from the root cause.'),
+    tx('In these drills, each page shows only user symptoms, not the cause: check the timeline, inspect metrics selectively, and separate victims from the root cause.'),
     tx('Errors without a latency jump point to fast failures; latency jumps without errors point to pauses or queueing; non-recovering failures point to retry loops.'),
     tx('Always verify your fix against the full run so you do not trade one failure mode for another.'),
   ],
@@ -56,7 +56,7 @@ const oncallDrills: Lesson = {
       kind: 'read',
       title: tx('The 4-step triage loop'),
       text: INTRO,
-      key: tx('A page gives you symptoms, not the cause: follow a repeatable triage loop to isolate the root cause before you change anything.'),
+      key: tx('In these drills, each page shows only user symptoms, not the cause: follow a repeatable triage loop to isolate the root cause before you change anything.'),
     },
     {
       kind: 'run',

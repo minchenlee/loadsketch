@@ -81,4 +81,10 @@ describe('on-call drills lesson (6.4)', () => {
     expect(r.result.summary.errorRate).toBeGreaterThan(0.05);
     expect(r.result.nodes.api.utilization).toBeLessThan(0.8);
   });
+
+  it('scopes symptom-only paging to these drills in step 0 key and recap', () => {
+    const first = stepsOf(lesson)[0];
+    expect(first.kind === 'read' && first.key).toMatch(/these drills/i);
+    expect(lesson.recap?.[0]).toMatch(/these drills/i);
+  });
 });
