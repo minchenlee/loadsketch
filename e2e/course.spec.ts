@@ -1133,3 +1133,23 @@ test('course: Wave 2 Batch 2 lessons and 6.5 guide each open and complete their 
   }
   expect(errors).toEqual([]);
 });
+
+test('course: 6.4 renders numbered triage loop and bullet symptom clues as semantic lists (4 li each)', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  for (const lang of ['en', 'zh-TW'] as const) {
+    await page.goto(`/learn/?lang=${lang}&lesson=6.4`);
+    await page.evaluate(() => localStorage.clear());
+    await page.goto(`/learn/?lang=${lang}&lesson=6.4`);
+    await expect(page.getByTestId('course-step')).toHaveAttribute('data-step', '0:read');
+    const stepBody = page.locator('.course-steps-in');
+    // Step 0: 4-step numbered triage loop
+    await expect(stepBody.locator('ol.course-list > li')).toHaveCount(4);
+    // Advance to Step 2: 4 bullet symptom clues
+    await page.getByTestId('course-next').click();
+    await page.getByTestId('course-next').click();
+    await expect(page.getByTestId('course-step')).toHaveAttribute('data-step', '2:read');
+    await expect(stepBody.locator('ul.course-list > li')).toHaveCount(4);
+  }
+  expect(errors).toEqual([]);
+});

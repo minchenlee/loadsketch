@@ -255,6 +255,14 @@ html.course #root {
 .course-prose + .course-prose {
   margin-top: 0.75em;
 }
+.course-list > li + li {
+  margin-top: 0.35em;
+}
+.course-list-sub {
+  margin-top: 0.25em;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.9em;
+}
 
 /* answer block hierarchy: separated questions, label + value rows, arithmetic box */
 .course-answer + .course-answer {

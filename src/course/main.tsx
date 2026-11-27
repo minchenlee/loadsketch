@@ -26,6 +26,7 @@ import { INITIAL, runStep, takesGuesses, type RunEvent, type RunState } from './
 import { addRun, answerable, judgedOn, learnTicks, lookOf, matchesScenarioEdit, matchesStepRun, nextTitle, opensCharts, patchFocus, clampStep, ctxKey, ctxOf, feedbackOf, pagesOf, tryBaseline, type Ctx, type Page, type PageRuns } from './steps.ts';
 import { loadExample, loadScenario } from './examples.ts';
 import { readings, type Row } from './measures.ts';
+import { ProseBlocks } from '../app/components/Prose.tsx';
 import { calcParts } from './calc.ts';
 
 const APP = '../app/';
@@ -85,22 +86,9 @@ const savedCharts = () => {
   }
 };
 
-/** Render `\n\n`-separated prose as separate `.course-prose` paragraphs; single-paragraph text keeps identical markup. */
-function Prose({ text, className = '', space }: { text: string; className?: string; space?: string }) {
-  const parts = text
-    .split(/\n\s*\n+/)
-    .map((s) => s.trim())
-    .filter(Boolean);
-  if (parts.length === 0) return null;
-  return (
-    <>
-      {parts.map((p, k) => (
-        <p key={k} className={`course-prose${k === 0 && space ? ` ${space}` : ''}${className ? ` ${className}` : ''}`}>
-          {p}
-        </p>
-      ))}
-    </>
-  );
+/** Render prose with paragraphs and semantic bullet/numbered lists; single-paragraph text keeps identical markup. */
+function Prose({ text, className = '', space, style }: { text: string; className?: string; space?: string; style?: React.CSSProperties }) {
+  return <ProseBlocks text={text} className={className ? `course-prose ${className}` : 'course-prose'} space={space} style={style} />;
 }
 
 function Bar({ lang, theme, onLang, onTheme, onHome, onGlossary, charts }: { lang: Lang; theme: Theme; onLang: () => void; onTheme: () => void; onHome: (() => void) | null; onGlossary: () => void; charts: { on: boolean; toggle: () => void } | null }) {
@@ -587,9 +575,7 @@ function Answer({ q, run, mine, scored }: { q: Question; run: RunData; mine: str
   const guess = q.options.find((o) => o.id === mine);
   return (
     <div className="course-answer" data-testid={`course-answer-${q.id}`} data-right={mine === answer || undefined}>
-      <div className="text-[15px] font-semibold leading-snug" style={{ color: 'var(--ink-strong)' }}>
-        {t(q.text)}
-      </div>
+      <Prose text={t(q.text)} className="text-[15px] font-semibold leading-snug" style={{ color: 'var(--ink-strong)' }} />
       {mine !== undefined && (
         <div
           className="mt-2 flex items-center gap-1.5 text-[15px] font-medium"
@@ -1085,7 +1071,7 @@ function LessonView({ entry, lesson, progress, update, lang, theme, openLesson, 
             const locked = isLocked(qq);
             return (
               <div key={qq.id} data-testid={`course-guess-${qq.id}`}>
-                <div className="text-[16px] leading-relaxed">{t(qq.text)}</div>
+                <Prose text={t(qq.text)} className="text-[16px]" />
                 <div className="mt-2 flex flex-col gap-1.5" role="radiogroup">
                   {qq.options.map((o) => (
                     <button

@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { Fragment, type CSSProperties, type ReactNode } from 'react';
 import { t } from '../../i18n/index.ts';
 
 /**
@@ -166,6 +166,152 @@ export function DescriptionText({ text }: { text: string }) {
         </div>
       )}
       {tail && <p className="faint mt-2 text-[13px]">{tail}</p>}
+    </>
+  );
+}
+
+/** Parsed block of course/lesson prose: paragraph, bullet list (`• ` / `- `), or numbered list (`1. `). */
+export type ProseBlock =
+  | { kind: 'p'; lines: string[] }
+  | { kind: 'ul'; items: string[][] }
+  | { kind: 'ol'; start: number; items: string[][] };
+
+const UL_LINE = /^[•\-]\s+(.+)$/;
+const OL_LINE = /^(\d+)\.\s+(.+)$/;
+const INDENT_LINE = /^\s{2,}(\S.*)$/;
+
+/**
+ * Parse multi-paragraph prose containing optional bullet (`• `, `- `) or numbered (`1. `, `2. `) lists
+ * and indented continuation lines (e.g. CLI commands under a numbered step) into semantic blocks.
+ */
+export function parseProse(text: string): ProseBlock[] {
+  const lines = text.replace(/\r\n?/g, '\n').split('\n');
+  const blocks: ProseBlock[] = [];
+  let cur: ProseBlock | null = null;
+  let olLast = 0;
+
+  const flush = () => {
+    if (cur) {
+      blocks.push(cur);
+      cur = null;
+      olLast = 0;
+    }
+  };
+
+  const nextNonBlank = (from: number): string | null => {
+    for (let k = from; k < lines.length; k++) {
+      const s = lines[k].trim();
+      if (s) return s;
+    }
+    return null;
+  };
+
+  for (let i = 0; i < lines.length; i++) {
+    const raw = lines[i];
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      if (cur?.kind === 'ol') {
+        const next = nextNonBlank(i + 1);
+        const m = next ? OL_LINE.exec(next) : null;
+        if (m && Number(m[1]) === olLast + 1) continue;
+      }
+      flush();
+      continue;
+    }
+
+    const ul = UL_LINE.exec(trimmed);
+    if (ul) {
+      if (cur?.kind !== 'ul') {
+        flush();
+        cur = { kind: 'ul', items: [] };
+      }
+      cur.items.push([ul[1].trim()]);
+      continue;
+    }
+
+    const ol = OL_LINE.exec(trimmed);
+    if (ol) {
+      const num = Number(ol[1]);
+      if (cur?.kind === 'ol' && num === olLast + 1) {
+        cur.items.push([ol[2].trim()]);
+        olLast = num;
+      } else {
+        flush();
+        cur = { kind: 'ol', start: num, items: [[ol[2].trim()]] };
+        olLast = num;
+      }
+      continue;
+    }
+
+    if (cur && (cur.kind === 'ul' || cur.kind === 'ol')) {
+      const ind = INDENT_LINE.exec(raw);
+      if (ind) {
+        cur.items[cur.items.length - 1].push(ind[1].trim());
+        continue;
+      }
+    }
+
+    if (cur?.kind !== 'p') {
+      flush();
+      cur = { kind: 'p', lines: [] };
+    }
+    cur.lines.push(trimmed);
+  }
+  flush();
+  return blocks;
+}
+
+/**
+ * Render structured prose (paragraphs + semantic `<ul>`/`<ol>` + `<li>`).
+ * Single-paragraph text keeps identical `<p>` markup; list items keep indented continuation lines on separate lines.
+ */
+export function ProseBlocks({
+  text,
+  className = '',
+  space = '',
+  gap = '',
+  style,
+}: {
+  text: string;
+  className?: string;
+  space?: string;
+  gap?: string;
+  style?: CSSProperties;
+}) {
+  const blocks = parseProse(text);
+  if (blocks.length === 0) return null;
+  const cls = (k: number, extra = '') => [className, k === 0 ? space : gap, extra].filter(Boolean).join(' ') || undefined;
+  return (
+    <>
+      {blocks.map((b, k) => {
+        if (b.kind === 'p') {
+          return (
+            <p key={k} className={cls(k)} style={style}>
+              {b.lines.map((line, j) => (
+                <Fragment key={j}>
+                  {j > 0 && <br />}
+                  {line}
+                </Fragment>
+              ))}
+            </p>
+          );
+        }
+        const Tag = b.kind;
+        const listCls = b.kind === 'ul' ? 'course-list list-disc pl-5' : 'course-list list-decimal pl-5';
+        return (
+          <Tag key={k} start={b.kind === 'ol' && b.start !== 1 ? b.start : undefined} className={cls(k, listCls)} style={style}>
+            {b.items.map((item, j) => (
+              <li key={j}>
+                {item.map((line, m) => (
+                  <span key={m} className={m > 0 ? 'course-list-sub block' : undefined}>
+                    {line}
+                  </span>
+                ))}
+              </li>
+            ))}
+          </Tag>
+        );
+      })}
     </>
   );
 }
