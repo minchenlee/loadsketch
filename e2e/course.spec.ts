@@ -23,6 +23,8 @@ test('course: the table of contents lists 7 units and 34 lessons, unwritten ones
   await page.goto('/learn/?lang=en');
   await expect(page.getByTestId('course-unit')).toHaveCount(7);
   await expect(page.locator('[data-testid^="course-lesson-"]')).toHaveCount(34);
+  // with every lesson written, the count does not say "0 more are coming soon"
+  await expect(page.getByTestId('course-count')).toHaveText('0 of 34 lessons done.');
   // lessons with a course file are links
   await expect(page.getByTestId('course-lesson-2.1')).toHaveAttribute('data-state', 'ready');
   // 3.1, 1.4, 4.3, and 6.5 are all written: links, no lessons remain coming soon
