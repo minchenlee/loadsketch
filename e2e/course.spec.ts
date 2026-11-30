@@ -20,12 +20,15 @@ test('course: the table of contents lists 7 units and 34 lessons, unwritten ones
   await expect(page.locator('[data-testid^="course-lesson-"]')).toHaveCount(34);
   // lessons with a course file are links
   await expect(page.getByTestId('course-lesson-2.1')).toHaveAttribute('data-state', 'ready');
-  // 3.1 is written: a link; 1.4 is not yet: grey, no link
+  // 3.1, 1.4, 4.3, and 6.5 are all written: links, no lessons remain coming soon
   await expect(page.getByTestId('course-lesson-3.1')).toHaveAttribute('data-state', 'ready');
   await expect(page.getByTestId('course-lesson-3.1').locator('a')).toHaveCount(1);
-  await expect(page.getByTestId('course-lesson-1.4')).toHaveAttribute('data-state', 'soon');
-  await expect(page.getByTestId('course-lesson-1.4').locator('a')).toHaveCount(0);
-  await expect(page.getByTestId('course-lesson-1.4')).toContainText('Coming soon');
+  await expect(page.getByTestId('course-lesson-1.4')).toHaveAttribute('data-state', 'ready');
+  await expect(page.getByTestId('course-lesson-1.4').locator('a')).toHaveCount(1);
+  await expect(page.getByTestId('course-lesson-4.3')).toHaveAttribute('data-state', 'ready');
+  await expect(page.getByTestId('course-lesson-4.3').locator('a')).toHaveCount(1);
+  await expect(page.getByTestId('course-lesson-6.5')).toHaveAttribute('data-state', 'ready');
+  await expect(page.locator('[data-testid^="course-lesson-"][data-state="soon"]')).toHaveCount(0);
   // the Chinese page translates the titles
   await page.getByTestId('course-lang').click();
   await expect(page.getByTestId('course-lesson-3.1')).toContainText('重試風暴');
@@ -1080,5 +1083,450 @@ test('course: 1.1 queues challenge auto-reset if entering while previous run is 
   await page.getByTestId('course-skip').click();
   await expect(page.getByTestId('course-reset-note')).toBeVisible({ timeout: 30_000 });
   await expect.poll(apiCv).toBe(1);
+  expect(errors).toEqual([]);
+});
+
+const WAVE2_BATCH1 = ['1.4', '2.3', '2.6', '3.4', '3.5', '5.3', '5.4', '5.5'] as const;
+const WAVE2_BATCH2 = ['4.3', '4.4', '4.5', '4.6', '6.3', '6.4', '6.5'] as const;
+
+test('course: Wave 2 Batch 1 lessons each open and complete their first run', async ({ page }) => {
+  test.setTimeout(300_000);
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  for (const id of WAVE2_BATCH1) {
+    await page.goto(`/learn/?lang=en&speed=300&lesson=${id}`);
+    await expect(page.getByTestId('course-frame-skeleton')).toHaveCount(0, { timeout: 30_000 });
+    const frame = page.frameLocator('[data-testid="course-frame"]');
+    await expect(frame.locator('[data-node]').first()).toBeVisible({ timeout: 30_000 });
+    // Advance until the first run step, run it, and verify answers/measurements appear
+    for (let k = 0; k < 10; k++) {
+      const stepAttr = await page.getByTestId('course-step').getAttribute('data-step');
+      if (stepAttr?.endsWith(':run')) break;
+      await page.getByTestId('course-next').click();
+    }
+    await expect(page.getByTestId('course-step')).toHaveAttribute('data-step', /:run$/);
+    await page.getByTestId('course-run').click();
+    await expect(page.getByTestId('course-status')).toHaveAttribute('data-status', 'done', { timeout: 90_000 });
+    await expect(page.getByTestId('course-measured')).toBeVisible();
+  }
+  expect(errors).toEqual([]);
+});
+
+test('course: Wave 2 Batch 2 lessons and 6.5 guide each open and complete their first run', async ({ page }) => {
+  test.setTimeout(300_000);
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  for (const id of WAVE2_BATCH2) {
+    await page.goto(`/learn/?lang=en&speed=300&lesson=${id}`);
+    await expect(page.getByTestId('course-frame-skeleton')).toHaveCount(0, { timeout: 30_000 });
+    const frame = page.frameLocator('[data-testid="course-frame"]');
+    await expect(frame.locator('[data-node]').first()).toBeVisible({ timeout: 30_000 });
+    for (let k = 0; k < 10; k++) {
+      const stepAttr = await page.getByTestId('course-step').getAttribute('data-step');
+      if (stepAttr?.endsWith(':run')) break;
+      await page.getByTestId('course-next').click();
+    }
+    await expect(page.getByTestId('course-step')).toHaveAttribute('data-step', /:run$/);
+    await page.getByTestId('course-run').click();
+    await expect(page.getByTestId('course-status')).toHaveAttribute('data-status', 'done', { timeout: 90_000 });
+    await expect(page.getByTestId('course-measured')).toBeVisible();
+  }
+  expect(errors).toEqual([]);
+});
+
+test('course: 6.4 renders numbered triage loop and bullet symptom clues as semantic lists (4 li each)', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  for (const lang of ['en', 'zh-TW'] as const) {
+    await page.goto(`/learn/?lang=${lang}&lesson=6.4`);
+    await page.evaluate(() => localStorage.clear());
+    await page.goto(`/learn/?lang=${lang}&lesson=6.4`);
+    await expect(page.getByTestId('course-step')).toHaveAttribute('data-step', '0:read');
+    const stepBody = page.locator('.course-steps-in');
+    // Step 0: 4-step numbered triage loop
+    await expect(stepBody.locator('ol.course-list > li')).toHaveCount(4);
+    // Advance to Step 2: 4 bullet symptom clues
+    await page.getByTestId('course-next').click();
+    await page.getByTestId('course-next').click();
+    await expect(page.getByTestId('course-step')).toHaveAttribute('data-step', '2:read');
+    await expect(stepBody.locator('ul.course-list > li')).toHaveCount(4);
+  }
+  expect(errors).toEqual([]);
+});
+
+test('course: lesson panel collapses and expands, stays in fixed position, persists across reload, and supports keyboard', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/learn/?lang=en&theme=light&lesson=2.1');
+  const frame = page.frameLocator('[data-testid="course-frame"]');
+  await expect(frame.locator('[data-node="cache"]')).toBeVisible({ timeout: 30_000 });
+
+  const toggle = page.getByTestId('course-panel-toggle');
+  const steps = page.getByTestId('course-steps');
+  const frameEl = page.getByTestId('course-frame');
+
+  await expect(steps).toBeVisible();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(toggle).toHaveAttribute('aria-controls', 'course-steps-panel');
+  await expect(page.getByTestId('course-panel-step')).toHaveCount(0);
+
+  const toggleBefore = (await toggle.boundingBox())!;
+  const frameBefore = (await frameEl.boundingBox())!;
+
+  // Single click collapses the lesson panel and widens the simulator
+  await toggle.click();
+  await expect(steps).toBeHidden();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.getByTestId('course-panel-step')).toHaveText(/^1\/\d+$/);
+
+  const toggleAfter = (await toggle.boundingBox())!;
+  const frameAfter = (await frameEl.boundingBox())!;
+  expect(Math.abs(toggleAfter.x - toggleBefore.x)).toBeLessThanOrEqual(1);
+  expect(Math.abs(toggleAfter.y - toggleBefore.y)).toBeLessThanOrEqual(1);
+  expect(frameAfter.width).toBeGreaterThan(frameBefore.width + 300);
+  await noSideways(page);
+
+  // zh-TW translations are active on the collapsed button
+  await page.getByTestId('course-lang').click();
+  await expect(toggle).toContainText('展開課文');
+  await expect(toggle).toHaveAttribute('aria-label', /展開課文面板（第 1／\d+ 步）/);
+  await page.getByTestId('course-lang').click();
+
+  // Collapsed state persists across reload
+  await page.reload();
+  await expect(frame.locator('[data-node="cache"]')).toBeVisible({ timeout: 30_000 });
+  await expect(steps).toBeHidden();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.getByTestId('course-panel-step')).toHaveText(/^1\/\d+$/);
+
+  // Keyboard toggle (Enter) expands back and persists
+  await toggle.focus();
+  await page.keyboard.press('Enter');
+  await expect(steps).toBeVisible();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  const frameRestored = (await frameEl.boundingBox())!;
+  expect(Math.abs(frameRestored.width - frameBefore.width)).toBeLessThanOrEqual(2);
+
+  await page.reload();
+  await expect(frame.locator('[data-node="cache"]')).toBeVisible({ timeout: 30_000 });
+  await expect(steps).toBeVisible();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+
+  // Blocked localStorage falls back cleanly without throwing
+  const page2 = await page.context().newPage();
+  const errors2: string[] = [];
+  page2.on('pageerror', (e) => errors2.push(e.message));
+  await page2.addInitScript(() => {
+    Object.defineProperty(window, 'localStorage', {
+      get() {
+        throw new Error('storage disabled');
+      },
+    });
+  });
+  await page2.setViewportSize({ width: 1440, height: 900 });
+  await page2.goto('/learn/?lang=en&lesson=2.1');
+  await expect(page2.getByTestId('course-steps')).toBeVisible();
+  await page2.getByTestId('course-panel-toggle').click();
+  await expect(page2.getByTestId('course-steps')).toBeHidden();
+  await page2.getByTestId('course-panel-toggle').click();
+  await expect(page2.getByTestId('course-steps')).toBeVisible();
+  await page2.close();
+  expect(errors2).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test('course: running simulation and toggling Charts still work while lesson panel is collapsed', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.setViewportSize({ width: 1440, height: 900 });
+  // Default 1x speed so the simulation stays running while we toggle the lesson panel mid-run
+  await page.goto('/learn/?lang=en&theme=light&lesson=2.1');
+  const frame = page.frameLocator('[data-testid="course-frame"]');
+  await expect(frame.locator('[data-node="cache"]')).toBeVisible({ timeout: 30_000 });
+
+  // Pick both guesses on step 2, then move to step 3 (run)
+  await page.getByTestId('course-next').click();
+  await page.getByTestId('course-option-hit-most').click();
+  await page.getByTestId('course-option-db-share-quarter').click();
+  await page.getByTestId('course-next').click();
+  await expect(page.getByTestId('course-step')).toHaveAttribute('data-step', '2:run');
+
+  const toggle = page.getByTestId('course-panel-toggle');
+  const simStatus = () =>
+    frame.locator('body').evaluate(() => (window as unknown as { __loadsketch: { getState: () => { status: string } } }).__loadsketch.getState().status);
+
+  // Start the run, then collapse and expand mid-run: execution must not be interrupted
+  await page.getByTestId('course-run').click();
+  await expect.poll(simStatus, { timeout: 15_000 }).toBe('running');
+  await toggle.click();
+  await expect(page.getByTestId('course-steps')).toBeHidden();
+  await expect(page.getByTestId('course-panel-step')).toHaveText(/^3\/\d+$/);
+  expect(await simStatus()).toBe('running');
+
+  // Charts toggle still works while collapsed and running
+  await page.getByTestId('course-charts').click();
+  await expect(frame.getByTestId('metrics-side')).toBeVisible();
+  await page.getByTestId('course-charts').click();
+  await expect(frame.getByTestId('metrics-side')).toHaveCount(0);
+
+  // Expand mid-run, trigger Skip to end, collapse again, and let the run finish while collapsed
+  await toggle.click();
+  await expect(page.getByTestId('course-steps')).toBeVisible();
+  await expect(page.getByTestId('course-status')).toHaveAttribute('data-status', 'running');
+  await page.getByTestId('course-skip').click();
+  await toggle.click();
+  await expect(page.getByTestId('course-steps')).toBeHidden();
+  await expect.poll(simStatus, { timeout: 60_000 }).toBe('done');
+
+  // Expand the lesson panel: answers and measurements from that run are revealed
+  await toggle.click();
+  await expect(page.getByTestId('course-steps')).toBeVisible();
+  await expect(page.getByTestId('course-answers')).toBeVisible();
+  await expect(page.getByTestId('course-answer-hit')).toBeVisible();
+  await expect(page.getByTestId('course-answer-db-share')).toBeVisible();
+  await expect(page.getByTestId('course-measured')).toBeVisible();
+  const rightCount = await page.locator('[data-testid^="course-answer-"][data-right]').count();
+  expect(rightCount).toBeGreaterThanOrEqual(1);
+
+  // Advance to Finish step and verify the score is kept on the finish screen and across reload
+  while (!(await page.getByTestId('course-finish').isVisible())) await page.getByTestId('course-next').click();
+  await expect(page.getByTestId('course-score')).toHaveAttribute('data-right', String(rightCount));
+  await page.reload();
+  await expect(page.getByTestId('course-finish')).toBeVisible();
+  await expect(page.getByTestId('course-score')).toHaveAttribute('data-right', String(rightCount));
+  expect(errors).toEqual([]);
+});
+
+test('course: lesson panel re-centres the architecture diagram on desktop collapse and expand', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/learn/?lang=en&theme=light&lesson=2.1');
+  const frame = page.frameLocator('[data-testid="course-frame"]');
+  await expect(frame.locator('[data-node="cache"]')).toBeVisible({ timeout: 30_000 });
+  await page.waitForTimeout(300);
+
+  const measureDiagram = async () => {
+    const pane = (await frame.locator('.react-flow').boundingBox())!;
+    const nodes = frame.locator('[data-node]');
+    const count = await nodes.count();
+    let left = Infinity;
+    let right = -Infinity;
+    for (let k = 0; k < count; k++) {
+      const b = (await nodes.nth(k).boundingBox())!;
+      left = Math.min(left, b.x);
+      right = Math.max(right, b.x + b.width);
+    }
+    const nodesCenterX = (left + right) / 2;
+    const paneCenterX = pane.x + pane.width / 2;
+    return { pane, left, right, offsetRatio: Math.abs(nodesCenterX - paneCenterX) / pane.width };
+  };
+
+  const toggle = page.getByTestId('course-panel-toggle');
+  const before = await measureDiagram();
+  expect(before.offsetRatio).toBeLessThan(0.12);
+
+  // Collapse: canvas widens and diagram re-centres inside the wider pane
+  await toggle.click();
+  await expect(page.getByTestId('course-steps')).toBeHidden();
+  await expect
+    .poll(async () => (await measureDiagram()).pane.width)
+    .toBeGreaterThan(before.pane.width + 300);
+  await expect
+    .poll(async () => (await measureDiagram()).offsetRatio)
+    .toBeLessThan(0.12);
+  const collapsed = await measureDiagram();
+  expect(collapsed.left).toBeGreaterThanOrEqual(collapsed.pane.x - 2);
+  expect(collapsed.right).toBeLessThanOrEqual(collapsed.pane.x + collapsed.pane.width + 2);
+
+  // Expand back: diagram re-centres cleanly inside the narrower pane without clipping
+  await toggle.click();
+  await expect(page.getByTestId('course-steps')).toBeVisible();
+  await expect
+    .poll(async () => (await measureDiagram()).offsetRatio)
+    .toBeLessThan(0.12);
+  const expanded = await measureDiagram();
+  expect(expanded.left).toBeGreaterThanOrEqual(expanded.pane.x - 2);
+  expect(expanded.right).toBeLessThanOrEqual(expanded.pane.x + expanded.pane.width + 2);
+  expect(errors).toEqual([]);
+});
+
+test('course: lesson panel toggle stays visible and clickable after scrolling on mobile', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/learn/?lang=en&theme=light&lesson=2.1');
+  const frame = page.frameLocator('[data-testid="course-frame"]');
+  await expect(frame.locator('[data-node="cache"]')).toBeVisible({ timeout: 30_000 });
+
+  // Scroll down past the prose into the simulator area
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(200);
+
+  // Sticky top bar keeps the toggle button in the viewport and directly clickable
+  const toggle = page.getByTestId('course-panel-toggle');
+  await expect(toggle).toBeInViewport();
+  const box = (await toggle.boundingBox())!;
+  expect(box.y).toBeGreaterThanOrEqual(0);
+  expect(box.y + box.height).toBeLessThanOrEqual(60);
+
+  await toggle.click();
+  await expect(page.getByTestId('course-steps')).toBeHidden();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await noSideways(page);
+  expect(errors).toEqual([]);
+});
+
+test('course: lesson panel top bar never overflows around 721px in English or Chinese', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  for (const width of [719, 721, 800, 960, 961, 1025]) {
+    await page.setViewportSize({ width, height: 844 });
+    for (const lang of ['en', 'zh-TW'] as const) {
+      await page.goto(`/learn/?lang=${lang}&theme=light&lesson=2.1`);
+      await page.evaluate(() => localStorage.removeItem('loadsketch-course-panel'));
+      await page.goto(`/learn/?lang=${lang}&theme=light&lesson=2.1`);
+      const toggle = page.getByTestId('course-panel-toggle');
+      await expect(toggle).toBeVisible();
+      await noSideways(page);
+      const barRight = await page.locator('.course-bar').evaluate((el) => el.scrollWidth);
+      expect(barRight, `${width}px ${lang} expanded`).toBeLessThanOrEqual(width);
+
+      // Collapse and check again (includes step badge)
+      await toggle.click();
+      await expect(page.getByTestId('course-panel-step')).toBeVisible();
+      await noSideways(page);
+      const barRightCollapsed = await page.locator('.course-bar').evaluate((el) => el.scrollWidth);
+      expect(barRightCollapsed, `${width}px ${lang} collapsed`).toBeLessThanOrEqual(width);
+    }
+  }
+  expect(errors).toEqual([]);
+});
+
+test('course: lesson panel collapses and expands cleanly at phone width without sideways scroll', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/learn/?lang=en&theme=light&lesson=2.1');
+  const frame = page.frameLocator('[data-testid="course-frame"]');
+  await expect(frame.locator('[data-node="cache"]')).toBeVisible({ timeout: 30_000 });
+
+  const toggle = page.getByTestId('course-panel-toggle');
+  const steps = page.getByTestId('course-steps');
+  const frameEl = page.getByTestId('course-frame');
+
+  await expect(steps).toBeVisible();
+  await noSideways(page);
+  const toggleBefore = (await toggle.boundingBox())!;
+
+  // Collapse on mobile: steps hide, simulator moves to top and fills viewport height
+  await toggle.click();
+  await expect(steps).toBeHidden();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.getByTestId('course-panel-step')).toHaveText(/^1\/\d+$/);
+  await noSideways(page);
+
+  const toggleAfter = (await toggle.boundingBox())!;
+  const frameAfter = (await frameEl.boundingBox())!;
+  expect(Math.abs(toggleAfter.x - toggleBefore.x)).toBeLessThanOrEqual(1);
+  expect(Math.abs(toggleAfter.y - toggleBefore.y)).toBeLessThanOrEqual(1);
+  expect(frameAfter.y).toBeLessThan(60);
+  expect(frameAfter.height).toBeGreaterThan(750);
+
+  // Switch to zh-TW on mobile collapsed: still no sideways scroll
+  await page.getByTestId('course-lang').click();
+  await noSideways(page);
+
+  // Expand back on mobile
+  await toggle.click();
+  await expect(steps).toBeVisible();
+  await noSideways(page);
+  expect(errors).toEqual([]);
+});
+
+/** Buttons and labels under `scope` whose text runs past their own box or past the scope's box. */
+const overflowing = (page: Page, scope: string) =>
+  page.evaluate((sel) => {
+    const out: string[] = [];
+    for (const root of document.querySelectorAll<HTMLElement>(sel)) {
+      const box = root.getBoundingClientRect();
+      if (!box.width) continue;
+      for (const el of root.querySelectorAll<HTMLElement>('button, a.btn, [role="radio"], .course-step-badge')) {
+        const r = el.getBoundingClientRect();
+        if (!r.width) continue;
+        const label = (el.textContent || el.getAttribute('aria-label') || '').trim().slice(0, 60);
+        if (el.scrollWidth > el.clientWidth + 1) out.push(`text past its box: "${label}" (${el.scrollWidth} > ${el.clientWidth})`);
+        if (r.left < box.left - 1 || r.right > box.right + 1) out.push(`box past ${sel}: "${label}" (${Math.round(r.left)}..${Math.round(r.right)} not in ${Math.round(box.left)}..${Math.round(box.right)})`);
+      }
+    }
+    return out;
+  }, scope);
+
+test('course: the longest Next and Next lesson titles wrap inside the lesson panel, desktop and phone, English and Chinese', async ({ page }) => {
+  test.setTimeout(300_000);
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  // the lesson text is what is checked here: do not load the simulator in the frame
+  await page.route((u) => u.pathname === '/app/' || u.pathname === '/app/index.html', (r) => r.fulfill({ contentType: 'text/html', body: '<!doctype html><title>frame</title>' }));
+  await page.goto('/learn/?lang=en&theme=dark');
+  await expect(page.locator('[data-testid^="course-lesson-"]').first()).toBeVisible();
+  // from the course itself: the 3 longest "Next: <step title>" per language, and the longest "Next lesson: <title>"
+  type Pick = { id: string; step: number };
+  const picks = await page.evaluate(async () => {
+    const load = (path: string) => import(/* @vite-ignore */ path) as Promise<Record<string, unknown>>;
+    const { COURSE } = (await load('/src/learn/course.ts')) as unknown as { COURSE: { id: string; title: string }[] };
+    const { pagesOf, nextTitle } = (await load('/src/course/steps.ts')) as unknown as { pagesOf: (l: unknown) => unknown[]; nextTitle: (p: unknown[], i: number) => string | undefined };
+    const { ZH } = (await load('/src/i18n/zh-TW.ts')) as unknown as { ZH: Record<string, string> };
+    const wide = (s: string) => [...s].reduce((n, c) => n + (c.codePointAt(0)! > 0x2e80 ? 2 : 1), 0);
+    const steps: { id: string; step: number; en: number; zh: number }[] = [];
+    for (const l of COURSE) {
+      const pages = pagesOf(l);
+      pages.forEach((_, i) => {
+        const title = nextTitle(pages, i);
+        if (title) steps.push({ id: l.id, step: i, en: wide(title), zh: wide(ZH[title] || title) });
+      });
+    }
+    const top = (key: 'en' | 'zh') => [...steps].sort((a, b) => b[key] - a[key]).slice(0, 3).map(({ id, step }) => ({ id, step }));
+    const before = (key: 'en' | 'zh') => {
+      const k = COURSE.slice(1).map((l, i) => ({ i, n: key === 'en' ? wide(l.title) : wide(ZH[l.title] || l.title) })).sort((a, b) => b.n - a.n)[0].i;
+      return { id: COURSE[k].id, step: pagesOf(COURSE[k]).length - 1 };
+    };
+    return { en: [...top('en'), before('en')], 'zh-TW': [...top('zh'), before('zh')] };
+  });
+  expect(picks.en).toHaveLength(4);
+  const bad: string[] = [];
+  for (const [width, height] of [[1440, 900], [390, 844]]) {
+    await page.setViewportSize({ width, height });
+    for (const lang of ['en', 'zh-TW'] as const) {
+      for (const { id, step } of picks[lang] as Pick[]) {
+        await page.goto(`/learn/?lang=${lang}&theme=dark&lesson=${id}`);
+        await page.evaluate(() => localStorage.clear());
+        await page.goto(`/learn/?lang=${lang}&theme=dark&lesson=${id}`);
+        await expect(page.getByTestId('course-step')).toBeVisible();
+        for (let i = 0; i < step; i++) {
+          const at = await page.getByTestId('course-step').getAttribute('data-step');
+          // guess every question so the next button shows the next step's title, not "Skip"
+          for (const g of await page.locator('[data-testid^="course-guess-"]').all()) {
+            const first = g.locator('[role="radio"]').first();
+            if ((await first.getAttribute('aria-checked')) !== 'true') await first.click();
+          }
+          await page.getByTestId('course-next').click();
+          await expect(page.getByTestId('course-step')).not.toHaveAttribute('data-step', at!);
+        }
+        for (const g of await page.locator('[data-testid^="course-guess-"]').all()) {
+          const first = g.locator('[role="radio"]').first();
+          if ((await first.getAttribute('aria-checked')) !== 'true') await first.click();
+        }
+        const button = page.getByTestId(await page.getByTestId('course-finish').isVisible() ? 'course-next-lesson' : 'course-next');
+        await expect(button).toBeVisible();
+        if (!/^(Next|下一)/.test((await button.textContent()) ?? '')) bad.push(`${width} ${lang} ${id} step ${step}: no titled next button`);
+        for (const p of await overflowing(page, '.course-steps')) bad.push(`${width} ${lang} ${id} step ${step}: ${p}`);
+        const [sw, w] = await page.evaluate(() => [document.documentElement.scrollWidth, innerWidth]);
+        if (sw > w) bad.push(`${width} ${lang} ${id}: page scrolls sideways (${sw} > ${w})`);
+      }
+    }
+  }
+  expect(bad).toEqual([]);
   expect(errors).toEqual([]);
 });

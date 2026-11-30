@@ -21,6 +21,7 @@ import { live } from '../runtime.ts';
 import { fmtMs } from '../ui.ts';
 import { isPhone } from '../phone.ts';
 import { PracticeItem } from './PracticeItem.tsx';
+import { ProseBlocks } from './Prose.tsx';
 
 const SECTION = 'border-t border-[var(--line)] pt-3 mt-4';
 const BEST_KEY = 'loadsketch-constraints';
@@ -352,7 +353,7 @@ function ProblemBar({ id }: { id: string }) {
       {!v && <div className="faint mt-2 text-[13px]">{run ? t('The scenario was changed. Switch back to "{name}" for the challenges to count.', { name: t(p.scenario.name ?? '') }) : brief ? (isPhone() ? t('Add components from "Component" below, connect them, then press "Run". Every run is judged automatically.') : t('Drag components in from the left, connect them, then press "Run". Every run is judged automatically.')) : t('Change the design and press Run. Each finished run is judged automatically.')}</div>}
       {open && (
         <div className="sd-brief-body mt-2 border-t border-[var(--line)] pt-2" data-testid="problem-details">
-          {brief ? <BriefText b={brief} /> : <div className="muted">{t(p.text)}</div>}
+          {brief ? <BriefText b={brief} /> : <ProseBlocks text={t(p.text)} className="muted" gap="mt-1.5" />}
           {v && (
             <>
               <ul className="mt-1.5 space-y-0.5">
@@ -392,7 +393,7 @@ function ProblemBar({ id }: { id: string }) {
               <Lightbulb size={12} />
               {t('Hint')}
             </summary>
-            <div className="muted mt-0.5 text-[13px]">{t(p.hint)}</div>
+            <ProseBlocks text={t(p.hint)} className="muted text-[13px]" space="mt-0.5" gap="mt-1.5" />
           </details>
           {brief && (
             <div className="mt-2 flex flex-wrap items-center gap-2">

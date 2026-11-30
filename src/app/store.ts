@@ -159,6 +159,8 @@ export interface AppState {
   tabAsked: 'design' | 'scenario' | 'learn' | 'versions' | null;
   /** In the course's frame: centre the canvas on this node (a new object each time it is asked). */
   centreAsked: { node: string } | null;
+  /** In the course's frame: re-fit the canvas after the lesson panel collapses or expands. */
+  fitAsked: number;
   /** The phone layout: the drawer that is open (phone.ts). */
   drawer: Drawer;
   setDrawer: (d: Drawer) => void;
@@ -374,6 +376,7 @@ export const useApp = create<AppState>((set, get) => {
   courseBottom: null,
   tabAsked: null,
   centreAsked: null,
+  fitAsked: 0,
   drawer: null,
   setDrawer: (drawer) => set({ drawer }),
   expanded: {},

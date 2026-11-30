@@ -1,8 +1,12 @@
 // The side panel lays out design text: steps as a list, sources as links. Nothing may get lost.
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { splitAction, splitSources, splitSteps, stepGap } from '../src/app/components/Prose.tsx';
+import { ProseBlocks, splitAction, splitSources, splitSteps, stepGap } from '../src/app/components/Prose.tsx';
+import { COURSE_BY_ID } from '../src/learn/course.ts';
+import { stepsOf } from '../src/learn/lesson.ts';
 import { ZH } from '../src/i18n/zh-TW.ts';
 
 const dir = join(import.meta.dirname, '..', 'examples', 'designs');
@@ -66,6 +70,66 @@ describe('design text layout', () => {
       expect(tail).not.toMatch(/https?:/);
       const words = squash(body + sources.map((s) => s.url + s.note).join('') + tail);
       expect(words.length).toBe(squash(text.replace(/(來源|Sources?)[:：]/, '')).length);
+    }
+  });
+});
+
+describe('course prose lists (ul/ol + li)', () => {
+  const html = (text: string) => renderToStaticMarkup(createElement(ProseBlocks, { text, className: 'course-prose' }));
+
+  it('renders bullet (• and -) and numbered (1. 2.) lists as <ul>/<ol> + <li> with surrounding paragraphs preserved', () => {
+    const bulletHtml = html('Lead:\n• First item\n• Second item\n\nAfter.');
+    expect(bulletHtml).toContain('<p class="course-prose">Lead:</p>');
+    expect(bulletHtml).toContain('<ul ');
+    expect(bulletHtml.match(/<li>/g)).toHaveLength(2);
+    expect(bulletHtml).toContain('First item');
+    expect(bulletHtml).toContain('Second item');
+    expect(bulletHtml).toContain('<p class="course-prose">After.</p>');
+
+    const dashHtml = html('- Alpha\n- Beta\n- Gamma');
+    expect(dashHtml).toContain('<ul ');
+    expect(dashHtml.match(/<li>/g)).toHaveLength(3);
+
+    const numHtml = html('Steps:\n1. One\n2. Two\n3. Three');
+    expect(numHtml).toContain('<p class="course-prose">Steps:</p>');
+    expect(numHtml).toContain('<ol ');
+    expect(numHtml.match(/<li>/g)).toHaveLength(3);
+  });
+
+  it('renders real lists in lessons 4.1, 6.4, and 6.5 (EN and zh-TW) as semantic ul/ol + li', () => {
+    // 4.1 challenge hint: 2 numbered items
+    const hint41 = COURSE_BY_ID['4.1'].challenges[0].hint;
+    for (const txt of both(hint41)) {
+      const out = html(txt);
+      expect(out).toContain('<ol ');
+      expect(out.match(/<li>/g)).toHaveLength(2);
+    }
+
+    // 6.4 step 0 (4 numbered triage steps) and step 2 (4 bullet symptom clues)
+    const steps64 = stepsOf(COURSE_BY_ID['6.4']);
+    for (const txt of both((steps64[0] as { text: string }).text)) {
+      const out = html(txt);
+      expect(out).toContain('<ol ');
+      expect(out.match(/<li>/g)).toHaveLength(4);
+    }
+    for (const txt of both((steps64[2] as { text: string }).text)) {
+      const out = html(txt);
+      expect(out).toContain('<ul ');
+      expect(out.match(/<li>/g)).toHaveLength(4);
+    }
+
+    // 6.5 step 1 (2 numbered CLI steps with indented commands) and step 4 (2 bullet caveats)
+    const steps65 = stepsOf(COURSE_BY_ID['6.5']);
+    for (const txt of both((steps65[1] as { text: string }).text)) {
+      const out = html(txt);
+      expect(out).toContain('<ol ');
+      expect(out.match(/<li>/g)).toHaveLength(2);
+      expect(out).toContain('terraform plan -out=tfplan');
+    }
+    for (const txt of both((steps65[4] as { text: string }).text)) {
+      const out = html(txt);
+      expect(out).toContain('<ul ');
+      expect(out.match(/<li>/g)).toHaveLength(2);
     }
   });
 });

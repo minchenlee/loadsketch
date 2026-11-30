@@ -6,7 +6,7 @@
 import { StrictMode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { createRoot } from 'react-dom/client';
-import { ArrowLeft, ArrowRight, BookOpen, ChartLine, SkipForward, Calculator, Check, Circle, KeyRound, CircleCheck, CircleX, Languages, Lightbulb, Loader2, Moon, Play, RotateCcw, Search, Sun, Trophy, Wrench, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, BookOpen, ChartLine, SkipForward, Calculator, Check, Circle, KeyRound, CircleCheck, CircleX, Languages, Lightbulb, Loader2, Moon, PanelLeftClose, PanelLeftOpen, Play, RotateCcw, Search, Sun, Trophy, Wrench, X } from 'lucide-react';
 import '../app/index.css';
 import './course.css';
 import logoBlack from '../app/assets/logo-black.svg';
@@ -23,9 +23,10 @@ import type { FromCourse, ToCourse } from '../app/courseBridge.ts';
 import { ALL_LESSONS, UNITS, findLesson, nextReady, type CourseLesson } from './catalog.ts';
 import { EMPTY, PROGRESS_KEY, loadProgress, mergeStored, saveProgress, scoreOf, withAnswers, type LessonProgress, type Progress } from './progress.ts';
 import { INITIAL, runStep, takesGuesses, type RunEvent, type RunState } from './runState.ts';
-import { addRun, answerable, judgedOn, learnTicks, lookOf, nextTitle, opensCharts, patchFocus, clampStep, ctxKey, ctxOf, feedbackOf, pagesOf, tryBaseline, type Ctx, type Page, type PageRuns } from './steps.ts';
+import { addRun, answerable, judgedOn, learnTicks, lookOf, matchesScenarioEdit, matchesStepRun, nextTitle, opensCharts, patchFocus, clampStep, ctxKey, ctxOf, feedbackOf, pagesOf, tryBaseline, type Ctx, type Page, type PageRuns } from './steps.ts';
 import { loadExample, loadScenario } from './examples.ts';
 import { readings, type Row } from './measures.ts';
+import { ProseBlocks } from '../app/components/Prose.tsx';
 import { calcParts } from './calc.ts';
 
 const APP = '../app/';
@@ -85,25 +86,30 @@ const savedCharts = () => {
   }
 };
 
-/** Render `\n\n`-separated prose as separate `.course-prose` paragraphs; single-paragraph text keeps identical markup. */
-function Prose({ text, className = '', space }: { text: string; className?: string; space?: string }) {
-  const parts = text
-    .split(/\n\s*\n+/)
-    .map((s) => s.trim())
-    .filter(Boolean);
-  if (parts.length === 0) return null;
-  return (
-    <>
-      {parts.map((p, k) => (
-        <p key={k} className={`course-prose${k === 0 && space ? ` ${space}` : ''}${className ? ` ${className}` : ''}`}>
-          {p}
-        </p>
-      ))}
-    </>
-  );
+/** Whether the lesson steps panel is open; kept in this browser (default: open). */
+const PANEL_KEY = 'loadsketch-course-panel';
+const savedPanel = () => {
+  try {
+    return localStorage.getItem(PANEL_KEY) !== '0';
+  } catch {
+    return true;
+  }
+};
+
+/** Render prose with paragraphs and semantic bullet/numbered lists; single-paragraph text keeps identical markup. */
+function Prose({ text, className = '', space, style }: { text: string; className?: string; space?: string; style?: React.CSSProperties }) {
+  return <ProseBlocks text={text} className={className ? `course-prose ${className}` : 'course-prose'} space={space} style={style} />;
 }
 
-function Bar({ lang, theme, onLang, onTheme, onHome, onGlossary, charts }: { lang: Lang; theme: Theme; onLang: () => void; onTheme: () => void; onHome: (() => void) | null; onGlossary: () => void; charts: { on: boolean; toggle: () => void } | null }) {
+interface PanelToggle {
+  open: boolean;
+  toggle: () => void;
+  step: number;
+  total: number;
+}
+
+function Bar({ lang, theme, onLang, onTheme, onHome, onGlossary, charts, panel }: { lang: Lang; theme: Theme; onLang: () => void; onTheme: () => void; onHome: (() => void) | null; onGlossary: () => void; charts: { on: boolean; toggle: () => void } | null; panel: PanelToggle | null }) {
+  const panelLabel = panel ? (panel.open ? t('Hide lesson panel') : t('Show lesson panel (step {n} of {all})', { n: panel.step, all: panel.total })) : '';
   return (
     <header className="course-bar panel flex items-center gap-2 border-b px-3 py-2">
       <a href="../" className="flex shrink-0 items-center gap-2" aria-label="loadsketch">
@@ -119,8 +125,27 @@ function Bar({ lang, theme, onLang, onTheme, onHome, onGlossary, charts }: { lan
       ) : (
         <span className="muted truncate text-[15px]">{t('Course')}</span>
       )}
-      <span className="flex-1" />
-      <button className="btn shrink-0" onClick={onGlossary} aria-label={t('Glossary')} title={t('Glossary')} data-testid="course-glossary-open">
+      {panel && (
+        <button
+          type="button"
+          className={`btn shrink-0 ${panel.open ? '' : 'btn-on'}`}
+          onClick={panel.toggle}
+          aria-expanded={panel.open}
+          aria-controls="course-steps-panel"
+          aria-label={panelLabel}
+          title={panelLabel}
+          data-testid="course-panel-toggle"
+        >
+          {panel.open ? <PanelLeftClose size={16} className="shrink-0" /> : <PanelLeftOpen size={16} className="shrink-0" />}
+          <span className="course-wide">{panel.open ? t('Hide lesson') : t('Show lesson')}</span>
+          {!panel.open && (
+            <span className="course-step-badge num" data-testid="course-panel-step">
+              {panel.step}/{panel.total}
+            </span>
+          )}
+        </button>
+      )}
+      <button className="btn ml-auto shrink-0" onClick={onGlossary} aria-label={t('Glossary')} title={t('Glossary')} data-testid="course-glossary-open">
         <BookOpen size={16} />
         <span className="course-wide">{t('Glossary')}</span>
       </button>
@@ -587,9 +612,7 @@ function Answer({ q, run, mine, scored }: { q: Question; run: RunData; mine: str
   const guess = q.options.find((o) => o.id === mine);
   return (
     <div className="course-answer" data-testid={`course-answer-${q.id}`} data-right={mine === answer || undefined}>
-      <div className="text-[15px] font-semibold leading-snug" style={{ color: 'var(--ink-strong)' }}>
-        {t(q.text)}
-      </div>
+      <Prose text={t(q.text)} className="text-[15px] font-semibold leading-snug" style={{ color: 'var(--ink-strong)' }} />
       {mine !== undefined && (
         <div
           className="mt-2 flex items-center gap-1.5 text-[15px] font-medium"
@@ -744,7 +767,7 @@ const openGuesses = (lesson: Lesson, pages: Page[], i: number, p: LessonProgress
   return Object.fromEntries(Object.entries(p.guesses).filter(([q]) => ids.includes(q) && !p.answered.includes(q)));
 };
 
-function LessonView({ entry, lesson, progress, update, lang, theme, openLesson, home, charts, openCharts }: {
+function LessonView({ entry, lesson, progress, update, lang, theme, openLesson, home, charts, openCharts, panelOpen }: {
   entry: CourseLesson;
   lesson: Lesson;
   progress: LessonProgress;
@@ -757,6 +780,8 @@ function LessonView({ entry, lesson, progress, update, lang, theme, openLesson, 
   charts: boolean;
   /** A step that shows what changes over time opens them (look.panel; not saved). */
   openCharts: () => void;
+  /** Whether the lesson steps panel is expanded. */
+  panelOpen: boolean;
 }) {
   const pages = useMemo(() => pagesOf(lesson), [lesson]);
   const i = clampStep(progress.step, pages);
@@ -832,12 +857,13 @@ function LessonView({ entry, lesson, progress, update, lang, theme, openLesson, 
     setRunPages((x) => ({ ...x, [key]: r.page }));
     setPageRuns((x) => addRun(x, r.page, r.run));
     const p = latest.current.progress;
-    const ids = r.answers;
+    const matched = new Set(answerable(lesson, pages, r.page, r.ctx, p.guesses, r.run, scenarios[r.ctx.scenario]));
+    const ids = r.answers.filter((id) => matched.has(id));
     const answered = lesson.questions.filter((q) => ids.includes(q.id));
-    setAnswerRuns((a) => ({ ...a, ...Object.fromEntries(ids.map((id) => [id, r.run])) }));
+    if (ids.length > 0) setAnswerRuns((a) => ({ ...a, ...Object.fromEntries(ids.map((id) => [id, r.run])) }));
     // the right answers are kept with the progress (the score survives a reload, which has no
     // runs); the first run's answer stays
-    update(withAnswers(p, Object.fromEntries(answered.map((q) => [q.id, q.answer(r.run)]))));
+    if (answered.length > 0) update(withAnswers(p, Object.fromEntries(answered.map((q) => [q.id, q.answer(r.run)]))));
   };
   const onRunRef = useRef(onRun);
   onRunRef.current = onRun;
@@ -952,6 +978,13 @@ function LessonView({ entry, lesson, progress, update, lang, theme, openLesson, 
     chartsSent.current = charts;
     send({ source: 'loadsketch-course', kind: 'panels', bottom: charts, show: true });
   }, [charts]);
+  // collapsing or expanding the lesson panel changes the desktop canvas width: ask it to re-centre
+  const panelSent = useRef(panelOpen);
+  useEffect(() => {
+    if (panelSent.current === panelOpen) return;
+    panelSent.current = panelOpen;
+    send({ source: 'loadsketch-course', kind: 'fit' });
+  }, [panelOpen]);
   const guess = (q: string, o: string) => {
     const qq = lesson.questions.find((x) => x.id === q);
     if (!qq || isLocked(qq)) return;
@@ -1070,7 +1103,9 @@ function LessonView({ entry, lesson, progress, update, lang, theme, openLesson, 
               <Prose text={t(page.key)} className="text-[16px]" />
             </div>
           )}
-          {i === 0 && <p className="course-prose muted mt-3 text-[15px]">{t('How a lesson goes: guess the answers first, then run the simulator. The answers are read from that run. Then change the design to pass the challenges.')}</p>}
+          {i === 0 && (lesson.questions.length > 0 || lesson.challenges.length > 0) && (
+            <p className="course-prose muted mt-3 text-[15px]">{t('How a lesson goes: guess the answers first, then run the simulator. The answers are read from that run. Then change the design to pass the challenges.')}</p>
+          )}
         </>
       );
       break;
@@ -1082,7 +1117,7 @@ function LessonView({ entry, lesson, progress, update, lang, theme, openLesson, 
             const locked = isLocked(qq);
             return (
               <div key={qq.id} data-testid={`course-guess-${qq.id}`}>
-                <div className="text-[16px] leading-relaxed">{t(qq.text)}</div>
+                <Prose text={t(qq.text)} className="text-[16px]" />
                 <div className="mt-2 flex flex-col gap-1.5" role="radiogroup">
                   {qq.options.map((o) => (
                     <button
@@ -1129,8 +1164,8 @@ function LessonView({ entry, lesson, progress, update, lang, theme, openLesson, 
               <p className="muted">
                 {t('The simulator reloaded its starting design, so your earlier run (and any previous step’s change) is not here to compare against.')}
               </p>
-              <button type="button" className="btn mt-2" onClick={() => go(prevExpStep)} data-testid="course-resume-back">
-                <ArrowLeft size={14} />
+              <button type="button" className="btn course-btn-wrap mt-2" onClick={() => go(prevExpStep)} data-testid="course-resume-back">
+                <ArrowLeft size={14} className="shrink-0" />
                 {t('Go back to "{title}"', { title: prevTitle })}
               </button>
             </div>
@@ -1151,6 +1186,15 @@ function LessonView({ entry, lesson, progress, update, lang, theme, openLesson, 
             </button>
           )}
           <RunButton status={status} clock={clock} finishing={finishing} onRun={startRun} onSkip={skipRun} />
+          {pageRuns.pages[i] &&
+            askedHere.length > 0 &&
+            answeredHere.length < askedHere.length &&
+            (!matchesStepRun(page, pageRuns.pages[i].run, scenarios[ctx.scenario]) ||
+              !matchesScenarioEdit(page, pageRuns.pages[i].run, scenarios[ctx.scenario])) && (
+              <p className="mt-3 text-[14px]" style={{ color: 'var(--warn-ink)' }} data-testid="course-try-unmatched">
+                {t('Make this step’s change in the simulator and run again to reveal and score the answer.')}
+              </p>
+            )}
           {measuredHere(page.show)}
           {answers(runs[ctxKey(ctx)])}
         </>
@@ -1245,7 +1289,7 @@ function LessonView({ entry, lesson, progress, update, lang, theme, openLesson, 
           </ul>
           <div className="mt-4 flex flex-wrap gap-2">
             {next ? (
-              <button className="btn btn-primary" onClick={() => openLesson(next.id)} data-testid="course-next-lesson">
+              <button className="btn btn-primary course-btn-wrap" onClick={() => openLesson(next.id)} data-testid="course-next-lesson">
                 {t('Next lesson: {id} {title}', { id: next.id, title: t(next.title) })}
               </button>
             ) : (
@@ -1267,8 +1311,8 @@ function LessonView({ entry, lesson, progress, update, lang, theme, openLesson, 
   const upNext = nextTitle(pages, i);
   const unguessed = page.kind === 'guess' && qs(page.questions).some((x) => !progress.guesses[x.id] && !progress.answered.includes(x.id));
   return (
-    <div className="course-lesson" data-testid="course-lesson">
-      <section className="course-steps" aria-label={t('Lesson')}>
+    <div className="course-lesson" data-testid="course-lesson" data-collapsed={!panelOpen || undefined}>
+      <section id="course-steps-panel" className="course-steps" aria-label={t('Lesson')} hidden={!panelOpen} data-testid="course-steps">
         <div className="course-steps-in">
           <div className="faint num text-[14px]">{t('Lesson {id} · {m} min', { id: entry.id, m: entry.minutes })}</div>
           <h1 className="mt-1 text-[22px] font-semibold leading-tight">{t(entry.title)}</h1>
@@ -1327,15 +1371,15 @@ function LessonView({ entry, lesson, progress, update, lang, theme, openLesson, 
             </details>
           )}
           <div className="mt-4">{body}</div>
-          <div className="mt-6 flex gap-2">
-            <button className="btn" onClick={() => go(i - 1)} disabled={i === 0} data-testid="course-back">
+          <div className="mt-6 flex items-start gap-2">
+            <button className="btn shrink-0" onClick={() => go(i - 1)} disabled={i === 0} data-testid="course-back">
               <ArrowLeft size={14} />
               {t('Back')}
             </button>
             {page.kind !== 'done' && (
-              <button className="btn btn-primary" onClick={() => go(i + 1)} data-testid="course-next">
+              <button className="btn btn-primary course-btn-wrap" onClick={() => go(i + 1)} data-testid="course-next">
                 {unguessed ? t('Skip') : upNext ? t('Next: {title}', { title: t(upNext) }) : t('Next@@step')}
-                <ArrowRight size={14} />
+                <ArrowRight size={14} className="shrink-0" />
               </button>
             )}
           </div>
@@ -1391,6 +1435,14 @@ function Course() {
     if (keep) save(CHARTS_KEY, on ? '1' : '0');
     setChartsOn(on);
   }, []);
+  const [panelOpen, setPanelOpen] = useState(savedPanel);
+  const togglePanel = useCallback(() => {
+    setPanelOpen((prev) => {
+      const next = !prev;
+      save(PANEL_KEY, next ? '1' : '0');
+      return next;
+    });
+  }, []);
   const [id, go] = useRoute();
   const [glossaryOpen, setGlossaryOpen] = useState(false);
   setLang(lang);
@@ -1399,6 +1451,8 @@ function Course() {
   }, [lang]);
   const entry = findLesson(id);
   const lesson = entry?.lesson;
+  const lessonPages = useMemo(() => (lesson ? pagesOf(lesson) : []), [lesson]);
+  const lessonStep = entry && lesson ? clampStep((progress[entry.id] ?? EMPTY).step, lessonPages) : 0;
   useEffect(() => {
     document.title = entry && lesson ? t('{id} {title} · loadsketch course', { id: entry.id, title: t(entry.title) }) : t('loadsketch course');
   }, [entry, lesson, lang]);
@@ -1442,6 +1496,7 @@ function Course() {
         onHome={entry && lesson ? () => go(null) : null}
         onGlossary={() => setGlossaryOpen(true)}
         charts={entry && lesson ? { on: charts, toggle: () => setCharts(!charts) } : null}
+        panel={entry && lesson ? { open: panelOpen, toggle: togglePanel, step: lessonStep + 1, total: lessonPages.length } : null}
       />
       {entry && lesson ? (
         <LessonView
@@ -1456,6 +1511,7 @@ function Course() {
           home={() => go(null)}
           charts={charts}
           openCharts={() => setCharts(true, false)}
+          panelOpen={panelOpen}
         />
       ) : (
         <Catalog progress={progress} open={go} />

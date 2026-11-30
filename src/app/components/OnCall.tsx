@@ -16,6 +16,7 @@ import { EXAMPLES, useApp } from '../store.ts';
 import { Chart } from './Chart.tsx';
 import { PALETTE } from '../ui.ts';
 import { PracticeItem } from './PracticeItem.tsx';
+import { ProseBlocks } from './Prose.tsx';
 
 const BEST_KEY = 'loadsketch-oncall';
 
@@ -349,10 +350,10 @@ function Watch() {
             {sc.opened > 0 && <li>{openCost(sc.opened) < 0 ? t('Opened {k} components (the first {free} free) {n}', { k: sc.opened, free: POINTS.free, n: openCost(sc.opened) }) : t('Opened {k} components (free)', { k: sc.opened })}</li>}
             {sc.fixed && <li>{t('Fixed +{n}', { n: POINTS.fix })}</li>}
           </ul>
-          <div className="mt-1.5">{t(inc.explain)}</div>
+          <ProseBlocks text={t(inc.explain)} space="mt-1.5" gap="mt-1.5" />
           <div className="mt-1.5">
             <span className="font-medium">{t('How to fix it: ')}</span>
-            {t(inc.hint)}
+            <ProseBlocks text={t(inc.hint)} gap="mt-1.5" />
           </div>
           {/* fixed once: the points are earned, and a later attempt is not judged again */}
           {!st.fixing && !st.fixed && (

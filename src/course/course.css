@@ -16,6 +16,9 @@ html.course #root {
   flex-direction: column;
 }
 .course-bar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
   flex: none;
   min-width: 0;
 }
@@ -58,11 +61,27 @@ html.course #root {
   height: calc(100dvh - 45px);
   min-height: 560px;
 }
+.course-lesson[data-collapsed] {
+  grid-template-columns: minmax(0, 1fr);
+}
 .course-steps {
   background: var(--chrome);
   border-right: 1px solid var(--line);
   overflow-y: auto;
   min-width: 0;
+}
+.course-steps[hidden] {
+  display: none;
+}
+.course-step-badge {
+  font-size: 12px;
+  line-height: 1;
+  padding: 2px 5px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+:root.dark .course-step-badge {
+  background: color-mix(in srgb, var(--read) 16%, transparent);
 }
 .course-steps-in {
   padding: 18px 20px 24px;
@@ -182,6 +201,20 @@ html.course #root {
   font-size: 15px;
 }
 
+/* a button whose label holds a lesson or step title ("Next: …", "Next lesson: …", "Go back to …"):
+   the label wraps inside the panel instead of running past it; one line looks like any other button */
+.course-btn-wrap {
+  height: auto;
+  min-height: 26px;
+  min-width: 0;
+  max-width: 100%;
+  padding-block: 3px;
+  white-space: normal;
+  overflow-wrap: break-word;
+  text-align: left;
+  line-height: 1.35;
+}
+
 /* step dots: where you are, and which steps you have seen */
 .course-dots {
   display: flex;
@@ -229,13 +262,25 @@ html.course #root {
     height: 78dvh;
     min-height: 480px;
   }
+  .course-lesson[data-collapsed] .course-frame {
+    height: calc(100dvh - 45px);
+    min-height: 480px;
+  }
 }
-@media (max-width: 720px) {
+/* every label shown, the English bar with the step badge is about 880px wide: hide labels below 960px */
+@media (max-width: 960px) {
   .course-bar .course-wide {
     display: none;
   }
 }
 @media (max-width: 560px) {
+  .course-bar {
+    gap: 4px;
+    padding-inline: 8px;
+  }
+  .course-bar .btn {
+    padding-inline: 6px;
+  }
   .course-wide {
     display: none;
   }
@@ -254,6 +299,14 @@ html.course #root {
 }
 .course-prose + .course-prose {
   margin-top: 0.75em;
+}
+.course-list > li + li {
+  margin-top: 0.35em;
+}
+.course-list-sub {
+  margin-top: 0.25em;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.9em;
 }
 
 /* answer block hierarchy: separated questions, label + value rows, arithmetic box */

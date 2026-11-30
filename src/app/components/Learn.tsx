@@ -10,6 +10,7 @@ import type { RunData } from '../../learn/metrics.ts';
 import { t } from '../../i18n/index.ts';
 import { SlaSection } from './Sla.tsx';
 import { ComplexitySection, CostSection } from './Constraints.tsx';
+import { ProseBlocks } from './Prose.tsx';
 import { useCauseHidden } from './OnCall.tsx';
 import { COURSE } from '../courseBridge.ts';
 
@@ -46,7 +47,7 @@ function Questions({ lesson, run }: { lesson: Lesson; run: RunData | null }) {
         const mine = guesses[q.id];
         return (
           <div key={q.id} className="mt-2">
-            <div className="text-[14px] leading-snug">{t(q.text)}</div>
+            <ProseBlocks text={t(q.text)} className="text-[14px] leading-snug" gap="mt-1.5" />
             <div className="mt-1 flex flex-col gap-1">
               {q.options.map((o) => {
                 const right = answer === o.id;
@@ -72,7 +73,7 @@ function Questions({ lesson, run }: { lesson: Lesson; run: RunData | null }) {
                 <div className="font-medium">
                   {mine === undefined ? t('Measured: {m}', { m: q.measured(run) }) : mine === answer ? t('Right. Measured: {m}', { m: q.measured(run) }) : t('Not quite. Measured: {m}', { m: q.measured(run) })}
                 </div>
-                <div className="muted mt-0.5">{t((answer !== null && q.explainFor?.[answer]) || q.explain)}</div>
+                <ProseBlocks text={t((answer !== null && q.explainFor?.[answer]) || q.explain)} className="muted" space="mt-0.5" gap="mt-1.5" />
               </div>
             )}
           </div>
@@ -122,7 +123,7 @@ function ChallengeCard({ c, run, scenarioOk, done }: { c: Challenge; run: RunDat
           </span>
         )}
       </div>
-      <div className="muted mt-0.5">{t(c.text)}</div>
+      <ProseBlocks text={t(c.text)} className="muted" space="mt-0.5" gap="mt-1.5" />
       {v && (
         <ul className="mt-1.5 space-y-0.5">
           {v.goals.map((g, i) => (
@@ -157,7 +158,7 @@ function ChallengeCard({ c, run, scenarioOk, done }: { c: Challenge; run: RunDat
           <Lightbulb size={12} />
           {t('Hint')}
         </summary>
-        <div className="muted mt-0.5 text-[13px]">{t(c.hint)}</div>
+        <ProseBlocks text={t(c.hint)} className="muted text-[13px]" space="mt-0.5" gap="mt-1.5" />
       </details>
     </div>
   );
