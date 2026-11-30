@@ -5,12 +5,13 @@ import { StrictMode, useEffect, useRef, useState, useSyncExternalStore } from 'r
 import { createPortal } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { useModal } from '../app/modal.ts';
-import { ArrowLeft, ArrowRight, Code, Languages, Maximize2, Moon, Sun, Wrench, X, Zap, GraduationCap } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Code, Maximize2, Moon, Sun, Wrench, X, Zap, GraduationCap } from 'lucide-react';
 import '../app/index.css';
+import { LangMenu } from '../app/components/LangMenu.tsx';
 import './site.css';
 import logoBlack from '../app/assets/logo-black.svg';
 import logoWhite from '../app/assets/logo-white.svg';
-import { getAllLocales, getLocaleInfo, pickLang, setLang, t, tx, type Lang } from '../i18n/index.ts';
+import { getLocaleInfo, pickLang, setLang, t, tx, type Lang } from '../i18n/index.ts';
 import { REPO } from '../repo.ts';
 
 const APP = './app/';
@@ -455,13 +456,9 @@ function Site() {
   useEffect(() => {
     document.documentElement.lang = getLocaleInfo(lang).htmlLang;
   }, [lang]);
-  const allLocales = getAllLocales();
-  const langIdx = allLocales.findIndex((x) => x.code === lang);
-  const nextLocale = allLocales[(langIdx + 1) % allLocales.length] ?? allLocales[0];
-  const nextLangLabel = allLocales.length <= 2 ? (lang === 'en' ? '中文' : 'English') : nextLocale.label;
-  const flipLang = () => {
-    save('loadsketch-lang', nextLocale.code);
-    setL(nextLocale.code);
+  const pickLanguage = (code: Lang) => {
+    save('loadsketch-lang', code);
+    setL(code);
   };
   const flipTheme = () => {
     const th: Theme = theme === 'dark' ? 'light' : 'dark';
@@ -479,10 +476,7 @@ function Site() {
           <img src={logoWhite} alt="" width={26} height={26} className="hidden shrink-0 dark:block" />
           <span className="text-[16px] font-semibold">loadsketch</span>
           <span className="flex-1" />
-          <button className="btn" onClick={flipLang} aria-label={t('Language')} title={t('Language')} data-testid="site-lang">
-            <Languages size={16} />
-            <span className="hidden sm:inline">{nextLangLabel}</span>
-          </button>
+          <LangMenu lang={lang} pick={pickLanguage} testid="site-lang" className="btn" labelClass="hidden sm:inline" />
           <button className="btn" onClick={flipTheme} aria-label={t('Dark / light')} title={t('Dark / light')} data-testid="site-theme">
             {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
           </button>

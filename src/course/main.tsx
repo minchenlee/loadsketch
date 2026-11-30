@@ -6,12 +6,13 @@
 import { StrictMode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { createRoot } from 'react-dom/client';
-import { ArrowLeft, ArrowRight, BookOpen, ChartLine, SkipForward, Calculator, Check, Circle, KeyRound, CircleCheck, CircleX, Languages, Lightbulb, Loader2, Moon, PanelLeftClose, PanelLeftOpen, Play, RotateCcw, Search, Sun, Trophy, Wrench, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, BookOpen, ChartLine, SkipForward, Calculator, Check, Circle, KeyRound, CircleCheck, CircleX, Lightbulb, Loader2, Moon, PanelLeftClose, PanelLeftOpen, Play, RotateCcw, Search, Sun, Trophy, Wrench, X } from 'lucide-react';
 import '../app/index.css';
 import './course.css';
+import { LangMenu } from '../app/components/LangMenu.tsx';
 import logoBlack from '../app/assets/logo-black.svg';
 import logoWhite from '../app/assets/logo-white.svg';
-import { pickLang, setLang, t, tx, type Lang } from '../i18n/index.ts';
+import { getLocaleInfo, pickLang, setLang, t, tx, type Lang } from '../i18n/index.ts';
 import { useExit, useModal } from '../app/modal.ts';
 import { judge, runOf, sameScenario, type Challenge, type Lesson, type PracticeLink, type Question, type Verdict } from '../learn/lesson.ts';
 import { INCIDENT_BY_ID } from '../learn/oncall.ts';
@@ -108,7 +109,7 @@ interface PanelToggle {
   total: number;
 }
 
-function Bar({ lang, theme, onLang, onTheme, onHome, onGlossary, charts, panel }: { lang: Lang; theme: Theme; onLang: () => void; onTheme: () => void; onHome: (() => void) | null; onGlossary: () => void; charts: { on: boolean; toggle: () => void } | null; panel: PanelToggle | null }) {
+function Bar({ lang, theme, onLang, onTheme, onHome, onGlossary, charts, panel }: { lang: Lang; theme: Theme; onLang: (code: Lang) => void; onTheme: () => void; onHome: (() => void) | null; onGlossary: () => void; charts: { on: boolean; toggle: () => void } | null; panel: PanelToggle | null }) {
   const panelLabel = panel ? (panel.open ? t('Hide lesson panel') : t('Show lesson panel (step {n} of {all})', { n: panel.step, all: panel.total })) : '';
   return (
     <header className="course-bar panel flex items-center gap-2 border-b px-3 py-2">
@@ -155,10 +156,7 @@ function Bar({ lang, theme, onLang, onTheme, onHome, onGlossary, charts, panel }
           <span className="course-wide">{t('Charts')}</span>
         </button>
       )}
-      <button className="btn shrink-0" onClick={onLang} aria-label={t('Language')} title={t('Language')} data-testid="course-lang">
-        <Languages size={16} />
-        <span className="course-wide">{lang === 'en' ? '中文' : 'English'}</span>
-      </button>
+      <LangMenu lang={lang} pick={onLang} testid="course-lang" labelClass="course-wide" />
       <button className="btn shrink-0" onClick={onTheme} aria-label={t('Dark / light')} title={t('Dark / light')} data-testid="course-theme">
         {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
       </button>
@@ -1447,7 +1445,7 @@ function Course() {
   const [glossaryOpen, setGlossaryOpen] = useState(false);
   setLang(lang);
   useEffect(() => {
-    document.documentElement.lang = lang === 'en' ? 'en' : 'zh-Hant';
+    document.documentElement.lang = getLocaleInfo(lang).htmlLang;
   }, [lang]);
   const entry = findLesson(id);
   const lesson = entry?.lesson;
@@ -1456,8 +1454,7 @@ function Course() {
   useEffect(() => {
     document.title = entry && lesson ? t('{id} {title} · loadsketch course', { id: entry.id, title: t(entry.title) }) : t('loadsketch course');
   }, [entry, lesson, lang]);
-  const flipLang = () => {
-    const l: Lang = lang === 'en' ? 'zh-TW' : 'en';
+  const pickLanguage = (l: Lang) => {
     save('loadsketch-lang', l);
     setL(l);
   };
@@ -1491,7 +1488,7 @@ function Course() {
       <Bar
         lang={lang}
         theme={theme}
-        onLang={flipLang}
+        onLang={pickLanguage}
         onTheme={flipTheme}
         onHome={entry && lesson ? () => go(null) : null}
         onGlossary={() => setGlossaryOpen(true)}
