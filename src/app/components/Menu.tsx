@@ -11,6 +11,10 @@ export interface MenuItem {
   'data-testid'?: string;
   /** A rule above this item. */
   sep?: boolean;
+  /** One choice of a set (a language): the item is a menu radio, checked or not. */
+  checked?: boolean;
+  /** The language of the label, when it differs from the page's (a language's own name). */
+  lang?: string;
 }
 
 interface MenuProps {
@@ -39,11 +43,14 @@ export function Menu({ items, children, className = 'btn', align, title, ...aria
     setPos(null);
     if (focus) btn.current?.focus();
   };
-  const entries = () => [...(menu.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])];
+  const entries = () => [...(menu.current?.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemradio"]') ?? [])];
 
   useEffect(() => {
     if (!open) return;
-    entries()[0]?.focus();
+    // a menu of one set of choices (languages) opens on the current one; a menu of actions on the first
+    const all = entries();
+    const choice = all.every((x) => x.getAttribute('role') === 'menuitemradio') ? all.find((x) => x.getAttribute('aria-checked') === 'true') : undefined;
+    (choice ?? all[0])?.focus();
     const away = (e: Event) => {
       const t = e.target as Node;
       if (menu.current?.contains(t) || btn.current?.contains(t)) return;
@@ -99,13 +106,15 @@ export function Menu({ items, children, className = 'btn', align, title, ...aria
       </button>
       {pos &&
         createPortal(
-          <div ref={menu} id={id} role="menu" aria-label={aria['aria-label']} className="sd-menu" data-end={align === 'end' || undefined} style={{ ...pos, minWidth: 190 }} onKeyDown={onKey}>
+          <div ref={menu} id={id} role="menu" aria-label={aria['aria-label']} className="sd-menu" data-end={align === 'end' || undefined} style={{ ...pos, minWidth: 190, maxHeight: `calc(100dvh - ${pos.top + 8}px)` }} onKeyDown={onKey}>
             {items.map((it, i) => [
               it.sep && <div key={`s${i}`} role="separator" className="sd-menu-sep" />,
               <button
                 key={i}
                 type="button"
-                role="menuitem"
+                role={it.checked === undefined ? 'menuitem' : 'menuitemradio'}
+                aria-checked={it.checked}
+                lang={it.lang}
                 className="sd-option"
                 title={it.title}
                 data-testid={it['data-testid']}

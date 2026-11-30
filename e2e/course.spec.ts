@@ -7,6 +7,11 @@ import { expect, test, type Page } from '@playwright/test';
 const SHOTS = join(import.meta.dirname, '..', 'test-results', 'shots');
 mkdirSync(SHOTS, { recursive: true });
 
+/** Open a page's language menu (`menu` is its test id) and choose `code`. */
+const pickLang = async (page: Page, menu: string, code: string) => {
+  await page.getByTestId(menu).click();
+  await page.getByTestId(`${menu}-${code}`).click();
+};
 const noSideways = async (page: Page) => {
   const [sw, w] = await page.evaluate(() => [document.documentElement.scrollWidth, innerWidth]);
   expect(sw).toBeLessThanOrEqual(w);
@@ -30,7 +35,7 @@ test('course: the table of contents lists 7 units and 34 lessons, unwritten ones
   await expect(page.getByTestId('course-lesson-6.5')).toHaveAttribute('data-state', 'ready');
   await expect(page.locator('[data-testid^="course-lesson-"][data-state="soon"]')).toHaveCount(0);
   // the Chinese page translates the titles
-  await page.getByTestId('course-lang').click();
+  await pickLang(page, 'course-lang', 'zh-TW');
   await expect(page.getByTestId('course-lesson-3.1')).toContainText('重試風暴');
   expect(errors).toEqual([]);
 });
@@ -171,7 +176,7 @@ for (const theme of ['light', 'dark'] as const) {
     await noSideways(page);
     await page.screenshot({ path: join(SHOTS, `course-lesson-phone-${theme}.png`) });
     // Chinese text is wider in places
-    await page.getByTestId('course-lang').click();
+    await pickLang(page, 'course-lang', 'zh-TW');
     await noSideways(page);
   });
 }
@@ -192,7 +197,7 @@ test('course: changing the theme or the language keeps the design in the simulat
     });
   await page.getByTestId('course-theme').click();
   await expect.poll(look).toEqual({ same: true, dark: true, lang: 'en', budget: 0.1 });
-  await page.getByTestId('course-lang').click();
+  await pickLang(page, 'course-lang', 'zh-TW');
   await expect.poll(look).toEqual({ same: true, dark: true, lang: 'zh-TW', budget: 0.1 });
 });
 
@@ -729,7 +734,7 @@ test('course: after a language switch, the measurements name components in the n
   const busiest = page.getByTestId('course-measured').locator('[data-measure="busiest"]');
   await expect(busiest).toBeVisible({ timeout: 60_000 });
   await expect(busiest).toContainText(/Busiest component \(average\) · [A-Za-z]/);
-  await page.getByTestId('course-lang').click();
+  await pickLang(page, 'course-lang', 'zh-TW');
   // the label and the component's name are both Chinese now: no English word left in the row
   await expect(busiest).toContainText('最忙的元件（平均）');
   await expect(busiest).not.toContainText(/[A-Za-z]{3,}/);
@@ -873,7 +878,7 @@ test('course: beginner CTA opens 0.0 with key terms, glossary filters terms and 
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
 
-  await page.getByTestId('course-lang').click();
+  await pickLang(page, 'course-lang', 'zh-TW');
   await noSideways(page);
   await page.getByTestId('course-glossary-open').click();
   await expect(dialog).toBeVisible();
@@ -1188,10 +1193,10 @@ test('course: lesson panel collapses and expands, stays in fixed position, persi
   await noSideways(page);
 
   // zh-TW translations are active on the collapsed button
-  await page.getByTestId('course-lang').click();
+  await pickLang(page, 'course-lang', 'zh-TW');
   await expect(toggle).toContainText('展開課文');
   await expect(toggle).toHaveAttribute('aria-label', /展開課文面板（第 1／\d+ 步）/);
-  await page.getByTestId('course-lang').click();
+  await pickLang(page, 'course-lang', 'en');
 
   // Collapsed state persists across reload
   await page.reload();
@@ -1381,7 +1386,7 @@ test('course: lesson panel toggle stays visible and clickable after scrolling on
 test('course: lesson panel top bar never overflows around 721px in English or Chinese', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  for (const width of [719, 721, 800, 960, 961, 1025]) {
+  for (const width of [320, 719, 721, 800, 960, 961, 1025]) {
     await page.setViewportSize({ width, height: 844 });
     for (const lang of ['en', 'zh-TW'] as const) {
       await page.goto(`/learn/?lang=${lang}&theme=light&lesson=2.1`);
@@ -1435,7 +1440,7 @@ test('course: lesson panel collapses and expands cleanly at phone width without 
   expect(frameAfter.height).toBeGreaterThan(750);
 
   // Switch to zh-TW on mobile collapsed: still no sideways scroll
-  await page.getByTestId('course-lang').click();
+  await pickLang(page, 'course-lang', 'zh-TW');
   await noSideways(page);
 
   // Expand back on mobile
