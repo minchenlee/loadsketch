@@ -4,7 +4,7 @@
 
 loadsketch is a system design simulator. Put components on a canvas, connect them, send traffic, and see what each design decision does: where requests queue, how latency grows, and what breaks first.
 
-**[Try it in your browser →](https://loadsketch.mclee.dev)** · [繁體中文](README.zh-TW.md)
+**[Try it in your browser →](https://loadsketch.mclee.dev)** · [繁體中文](README.zh-TW.md) · [한국어](README.ko.md)
 
 ![A retry storm in loadsketch: after a traffic spike ends, retries keep the API servers overloaded](docs/images/retry-storm-en.gif)
 

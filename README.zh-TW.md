@@ -1,6 +1,6 @@
 # loadsketch
 
-[English](README.md) · **[在瀏覽器試用 →](https://loadsketch.mclee.dev)**
+[English](README.md) · [한국어](README.ko.md) · **[在瀏覽器試用 →](https://loadsketch.mclee.dev)**
 
 系統設計模擬器，學習用。把元件拉進來、接起來、灌流量，看每個設計決定的後果：哪裡排隊、延遲怎麼漲、哪裡先壞。
 
