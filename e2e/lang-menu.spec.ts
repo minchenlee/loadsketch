@@ -132,3 +132,27 @@ test('language menu: the course page switches to Spanish and back with the keybo
   await expect(button).toHaveAttribute('aria-expanded', 'false');
   await expect(page.locator('html')).toHaveAttribute('lang', 'es');
 });
+
+test('language menu: choosing the language a ?lang= link opened saves it for the next visit', async ({ page }) => {
+  await page.goto(base + '/app/?example=three-tier');
+  await page.evaluate(() => localStorage.setItem('loadsketch-lang', 'zh-TW'));
+  await page.goto(base + '/app/?example=three-tier&lang=es');
+  await expect(page.locator('html')).toHaveAttribute('lang', 'es');
+  await page.getByTestId('more-menu').click();
+  await expect(page.getByTestId('lang-es')).toHaveAttribute('aria-checked', 'true');
+  await page.getByTestId('lang-es').click();
+  expect(await page.evaluate(() => localStorage.getItem('loadsketch-lang'))).toBe('es');
+  await page.goto(base + '/app/?example=three-tier');
+  await expect(page.locator('html')).toHaveAttribute('lang', 'es');
+});
+
+test('language menu: on a short phone screen the menu scrolls, so every language can be chosen', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 240 });
+  await page.goto(base + '/app/?example=three-tier&lang=en');
+  await page.getByTestId('more-menu').click();
+  const menu = page.getByRole('menu');
+  const box = (await menu.boundingBox())!;
+  expect(box.y + box.height).toBeLessThanOrEqual(240);
+  await page.getByTestId('lang-es').click();
+  await expect(page.locator('html')).toHaveAttribute('lang', 'es');
+});

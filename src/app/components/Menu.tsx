@@ -106,7 +106,7 @@ export function Menu({ items, children, className = 'btn', align, title, ...aria
       </button>
       {pos &&
         createPortal(
-          <div ref={menu} id={id} role="menu" aria-label={aria['aria-label']} className="sd-menu" data-end={align === 'end' || undefined} style={{ ...pos, minWidth: 190 }} onKeyDown={onKey}>
+          <div ref={menu} id={id} role="menu" aria-label={aria['aria-label']} className="sd-menu" data-end={align === 'end' || undefined} style={{ ...pos, minWidth: 190, maxHeight: `calc(100dvh - ${pos.top + 8}px)` }} onKeyDown={onKey}>
             {items.map((it, i) => [
               it.sep && <div key={`s${i}`} role="separator" className="sd-menu-sep" />,
               <button

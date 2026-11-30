@@ -146,6 +146,9 @@ html.course #root {
   background: var(--chrome);
   border: 1px solid var(--line);
   width: fit-content;
+  /* never wider than the frame (a 320px phone): the placeholders clip instead */
+  max-width: 100%;
+  overflow: hidden;
   margin-inline: auto;
 }
 .course-skel-pill {

@@ -1386,7 +1386,7 @@ test('course: lesson panel toggle stays visible and clickable after scrolling on
 test('course: lesson panel top bar never overflows around 721px in English or Chinese', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  for (const width of [719, 721, 800, 960, 961, 1025]) {
+  for (const width of [320, 719, 721, 800, 960, 961, 1025]) {
     await page.setViewportSize({ width, height: 844 });
     for (const lang of ['en', 'zh-TW'] as const) {
       await page.goto(`/learn/?lang=${lang}&theme=light&lesson=2.1`);

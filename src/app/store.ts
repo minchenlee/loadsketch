@@ -593,7 +593,15 @@ export const useApp = create<AppState>((set, get) => {
     set({ theme: th });
   },
   setLang: (l) => {
-    if (l === get().lang) return;
+    if (l === get().lang) {
+      // the language a ?lang= link opened, chosen in the menu: keep it for the next visit too
+      try {
+        localStorage.setItem('loadsketch-lang', l);
+      } catch {
+        /* private mode */
+      }
+      return;
+    }
     // Text that still equals the example's text in the old language is swapped for the new
     // language. Text the user changed, positions and everything else stay as they are.
     const { origin } = get();
