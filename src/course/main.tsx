@@ -461,7 +461,9 @@ function Catalog({ progress, open }: { progress: Progress; open: (id: string) =>
         </div>
       )}
       <p className="faint mt-2 text-[14px]" data-testid="course-count">
-        {t('{done} of {ready} ready lessons done. {soon} more are coming soon.', { done, ready: ready.length, soon: ALL_LESSONS.length - ready.length })}
+        {ALL_LESSONS.length > ready.length
+          ? t('{done} of {ready} ready lessons done. {soon} more are coming soon.', { done, ready: ready.length, soon: ALL_LESSONS.length - ready.length })
+          : t('{done} of {ready} lessons done.', { done, ready: ready.length })}
       </p>
       {UNITS.map((u) => (
         <section key={u.id} className="mt-8" data-testid="course-unit">

@@ -4076,6 +4076,7 @@ export const ZH: Record<string, string> = {
   "{c} copies per API call ({n} database arrivals for {m} API calls)": "每次 API 呼叫 {c} 份（{m} 次 API 呼叫產生 {n} 次資料庫到達）",
   "{dns} put {name} back in its answer": "{dns}把{name}放回答案",
   "{dns} removed {name} from its answer (clients cache it for {ttl} s)": "{dns}把{name}從答案拿掉（客戶端快取 {ttl} 秒）",
+  "{done} of {ready} lessons done.": "共 {ready} 課，完成了 {done} 課。",
   "{done} of {ready} ready lessons done. {soon} more are coming soon.": "已上線的 {ready} 課完成了 {done} 課。另外 {soon} 課即將推出。",
   "{d} divergent writes and {l} lost writes": "{d} 筆分歧寫入和 {l} 筆遺失的寫入",
   "{d} pts": "{d} 個百分點",
