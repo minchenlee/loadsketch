@@ -49,6 +49,10 @@ test('course: each lesson has its own address; old ?lesson= links still open it'
   expect(raw).toContain('<h1>Retry storm</h1>');
   expect(raw).toContain('When a network call fails or times out');
   expect(raw).toContain('<link rel="canonical" href="https://loadsketch.mclee.dev/learn/3-1-retry-storm/" />');
+  // the same with parameters in the address
+  const withQuery = await (await request.get('/learn/3-1-retry-storm/?lang=en&theme=dark')).text();
+  expect(withQuery).toContain('<h1>Retry storm</h1>');
+  expect(withQuery).toContain('<link rel="canonical" href="https://loadsketch.mclee.dev/learn/3-1-retry-storm/" />');
   // the table of contents and the intro page link every lesson without JavaScript
   const toc = await (await request.get('/learn/')).text();
   expect(toc).toContain('<h1>Learn system design by running it</h1>');

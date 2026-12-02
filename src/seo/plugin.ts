@@ -51,7 +51,8 @@ export function seo(): Plugin {
               return res.end();
             }
             const raw = await readFile(join(root, 'learn/index.html'), 'utf8');
-            const html = await server.transformIndexHtml(req.url!, raw, req.originalUrl);
+            // the path without parameters: transformIndexHtml below finds the lesson by ctx.path
+            const html = await server.transformIndexHtml(path, raw, req.originalUrl);
             res.setHeader('Content-Type', 'text/html; charset=utf-8');
             res.end(html);
           })
