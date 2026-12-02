@@ -47,6 +47,11 @@ describe('entry pages', () => {
       expect(nodes.map((n: { '@type': string }) => n['@type'])).toEqual(p.types);
       const desc = html.match(/<meta name="description" content="([^"]*)"/)?.[1];
       for (const n of nodes) if (n.description) expect(n.description).toBe(desc);
+      // short enough that search results show them whole (about 70 and 160 characters)
+      const title = html.match(/<title>([^<]*)<\/title>/)?.[1] ?? '';
+      expect(title).toMatch(/loadsketch/);
+      expect(title.length, title).toBeLessThanOrEqual(75);
+      expect(desc!.length, desc).toBeLessThanOrEqual(165);
     });
   }
 });

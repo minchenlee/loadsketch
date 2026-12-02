@@ -1454,7 +1454,7 @@ function Course() {
   const lessonPages = useMemo(() => (lesson ? pagesOf(lesson) : []), [lesson]);
   const lessonStep = entry && lesson ? clampStep((progress[entry.id] ?? EMPTY).step, lessonPages) : 0;
   useEffect(() => {
-    document.title = entry && lesson ? t('{id} {title} · loadsketch course', { id: entry.id, title: t(entry.title) }) : t('loadsketch course');
+    document.title = entry && lesson ? t('{title}: system design lesson {id} | loadsketch', { id: entry.id, title: t(entry.title) }) : t('Learn system design by running it: a free course | loadsketch');
   }, [entry, lesson, lang]);
   const pickLanguage = (l: Lang) => {
     save('loadsketch-lang', l);
