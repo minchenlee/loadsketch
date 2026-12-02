@@ -42,6 +42,57 @@ test('course: the table of contents lists 7 units and 34 lessons, unwritten ones
   expect(errors).toEqual([]);
 });
 
+test('course: each lesson has its own address; old ?lesson= links still open it', async ({ page, request }) => {
+  // without JavaScript: the lesson page carries its own title, heading, intro and canonical address
+  const raw = await (await request.get('/learn/3-1-retry-storm/')).text();
+  expect(raw).toContain('<title>Retry storm: system design lesson 3.1 | loadsketch</title>');
+  expect(raw).toContain('<h1>Retry storm</h1>');
+  expect(raw).toContain('When a network call fails or times out');
+  expect(raw).toContain('<link rel="canonical" href="https://loadsketch.mclee.dev/learn/3-1-retry-storm/" />');
+  // the table of contents and the intro page link every lesson without JavaScript
+  const toc = await (await request.get('/learn/')).text();
+  expect(toc).toContain('<h1>Learn system design by running it</h1>');
+  expect(toc).toContain('href="./3-1-retry-storm/"');
+  expect(await (await request.get('/')).text()).toContain('href="./learn/2-2-cache-stampede/"');
+  const sitemap = await (await request.get('/sitemap.xml')).text();
+  expect(sitemap.match(/<loc>/g)).toHaveLength(37);
+  expect(sitemap).toContain('<loc>https://loadsketch.mclee.dev/learn/6-5-architect-track/</loc>');
+  // no slash: sent to the page with one
+  const bare = await request.get('/learn/3-1-retry-storm?lang=en', { maxRedirects: 0 });
+  expect(bare.status()).toBe(301);
+  expect(bare.headers()['location']).toBe('/learn/3-1-retry-storm/?lang=en');
+
+  const frameAt = async () => new URL((await page.getByTestId('course-frame').getAttribute('src'))!, page.url()).pathname;
+  // the new address opens the lesson; the frame and the links still find the simulator and the intro page
+  await page.goto('/learn/3-1-retry-storm/?lang=en');
+  await expect(page.getByTestId('course-lesson')).toBeVisible();
+  await expect(page.locator('h1')).toHaveText('Retry storm');
+  await expect(page).toHaveTitle('Retry storm: system design lesson 3.1 | loadsketch');
+  expect(await frameAt()).toBe('/app/');
+  await expect(page.locator('a[aria-label="loadsketch"]')).toHaveAttribute('href', '/');
+  // an old link opens the same lesson and then shows its own address, keeping the other parameters
+  await page.goto('/learn/?lang=en&lesson=3.1');
+  await expect(page.getByTestId('course-lesson')).toBeVisible();
+  await expect(page.locator('h1')).toHaveText('Retry storm');
+  await expect(page).toHaveURL(/\/learn\/3-1-retry-storm\/\?lang=en$/);
+  expect(await page.locator('link[rel="canonical"]').getAttribute('href')).toBe('https://loadsketch.mclee.dev/learn/3-1-retry-storm/');
+  expect(await frameAt()).toBe('/app/');
+  // from the table of contents, into a lesson and back
+  await page.goto('/learn/?lang=en');
+  await page.getByTestId('course-lesson-2.2').locator('a').click();
+  await expect(page).toHaveURL(/\/learn\/2-2-cache-stampede\/\?lang=en$/);
+  await expect(page.locator('h1')).toHaveText('Cache stampede');
+  expect(await frameAt()).toBe('/app/');
+  await page.goBack();
+  await expect(page.getByTestId('course-catalog')).toBeVisible();
+  await expect(page).toHaveURL(/\/learn\/\?lang=en$/);
+  // a lesson page opened directly goes back to the table of contents with the home button
+  await page.goto('/learn/2-2-cache-stampede/?lang=en');
+  await page.getByTestId('course-home').click();
+  await expect(page.getByTestId('course-catalog')).toBeVisible();
+  await expect(page).toHaveURL(/\/learn\/\?lang=en$/);
+});
+
 test('course: a lesson step by step — guess, run in the simulator, see the answers, pass a challenge, keep the progress', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
@@ -49,7 +100,7 @@ test('course: a lesson step by step — guess, run in the simulator, see the ans
   await page.goto('/learn/?lang=en&theme=light&speed=300');
   await page.getByTestId('course-lesson-3.1').locator('a').click();
   await expect(page.getByTestId('course-lesson')).toBeVisible();
-  await expect(page).toHaveURL(/lesson=3\.1/);
+  await expect(page).toHaveURL(/\/learn\/3-1-retry-storm\//);
   const frame = page.frameLocator('[data-testid="course-frame"]');
   await expect(frame.locator('[data-node]')).toHaveCount(5, { timeout: 30_000 });
   await expect(page.getByTestId('course-step')).toHaveAttribute('data-step', '0:read');
@@ -815,7 +866,7 @@ test('course: beginner CTA opens 0.0 with key terms, glossary filters terms and 
   await page.goto('/learn/?lang=en');
   await expect(page.getByTestId('course-beginner-note')).toContainText('0.0');
   await page.getByTestId('course-start-beginner').click();
-  await expect(page).toHaveURL(/lesson=0\.0/);
+  await expect(page).toHaveURL(/\/learn\/0-0-how-a-website-works\//);
   await expect(page.getByTestId('course-lesson')).toBeVisible();
 
   // Key terms card exists and is collapsed by default
@@ -866,9 +917,9 @@ test('course: beginner CTA opens 0.0 with key terms, glossary filters terms and 
   await page.getByTestId('course-glossary-search').fill('Little’s Law');
   await dialog.locator('.course-glossary-badge', { hasText: '1.1' }).first().click();
   await expect(dialog).toHaveCount(0);
-  await expect(page).toHaveURL(/lesson=1\.1/);
+  await expect(page).toHaveURL(/\/learn\/1-1-littles-law\//);
   await page.goBack();
-  await expect(page).toHaveURL(/lesson=0\.0/);
+  await expect(page).toHaveURL(/\/learn\/0-0-how-a-website-works\//);
 
   // 390px phone width: zero sideways scroll in both EN and zh-TW with Glossary button in the bar
   await page.setViewportSize({ width: 390, height: 844 });
@@ -1003,7 +1054,7 @@ test('course: 0.0 guides re-running after reload on restore step, then finishes 
   await expect(page.getByTestId('course-recap')).toBeVisible();
   await expect(page.getByTestId('course-score')).toHaveAttribute('data-right', '2');
   await page.getByTestId('course-next-lesson').click();
-  await expect(page).toHaveURL(/lesson=0\.1/);
+  await expect(page).toHaveURL(/\/learn\/0-1-read-a-run\//);
   await expect(page.getByTestId('course-lesson')).toContainText('0.1');
   expect(errors).toEqual([]);
 });

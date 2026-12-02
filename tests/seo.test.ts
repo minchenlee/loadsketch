@@ -3,7 +3,9 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { seoData } from '../src/seo/data.ts';
-import { ENTRY_PATHS, ORIGIN, esc, fillRoot, homeBody, learnBody, sitemapXml } from '../src/seo/pages.ts';
+import { ENTRY_PATHS, ORIGIN, esc, fillRoot, homeBody, jsonLdTag, learnBody, lessonDescription, lessonPage, lessonPath, sitemapXml } from '../src/seo/pages.ts';
+import { courseRoot, idsBySlug, lessonHref, lessonOf } from '../src/course/route.ts';
+import { COURSE_SLUG } from '../src/learn/course.ts';
 
 const ROOT = join(import.meta.dirname, '..');
 
@@ -98,5 +100,68 @@ describe('static page text', () => {
   it('fillRoot fills the one empty root and refuses anything else', () => {
     expect(fillRoot('<body><div id="root"></div></body>', '<p>x</p>')).toBe('<body><div id="root"><p>x</p></div></body>');
     expect(() => fillRoot('<body></body>', 'x')).toThrow();
+  });
+});
+
+describe('lesson pages', () => {
+  const data = seoData();
+  const learnSrc = readFileSync(join(ROOT, 'learn/index.html'), 'utf8');
+  const l = data.lessons.find((x) => x.id === '3.1')!;
+  it('a lesson page names the lesson in its head and shows its text', () => {
+    const html = lessonPage(fillRoot(learnSrc, learnBody(data, (x) => `./${x.slug}/`)), data, l, false);
+    expect(html).toContain('<title>Retry storm: system design lesson 3.1 | loadsketch</title>');
+    expect(html).toContain(`<link rel="canonical" href="${ORIGIN}/learn/3-1-retry-storm/" />`);
+    expect(html).toContain(`<meta property="og:url" content="${ORIGIN}/learn/3-1-retry-storm/" />`);
+    expect(html).toContain('<h1>Retry storm</h1>');
+    expect(html).toContain(esc(l.intro[0]));
+    expect(html.match(/<h1>/g)).toHaveLength(1); // the course page's own text is gone
+    const ld = JSON.parse(html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)![1]);
+    expect(ld['@type']).toBe('LearningResource');
+    expect(ld.url).toBe(`${ORIGIN}/learn/3-1-retry-storm/`);
+    // the dev page keeps absolute paths; the built page goes one more folder up
+    expect(html).toContain('src="/src/course/main.tsx"');
+  });
+  it('a built lesson page moves relative asset paths one folder up', () => {
+    const built = learnSrc.replace('src="/src/course/main.tsx"', 'src="../assets/learn-x.js"').replace('href="/src/app/assets/favicon.svg"', 'href="../assets/favicon.svg"');
+    const html = lessonPage(built, data, l, true);
+    expect(html).toContain('src="../../assets/learn-x.js"');
+    expect(html).toContain('href="../../assets/favicon.svg"');
+    expect(html).toContain('<a href="../">Learn system design by running it</a>'); // the lesson text is not moved
+    expect(html).toContain('href="../../app/"');
+  });
+  it('every lesson has a description of at most 160 characters', () => {
+    for (const x of data.lessons) {
+      const d = lessonDescription(x);
+      expect(d.length, x.id).toBeGreaterThan(40);
+      expect(d.length, x.id).toBeLessThanOrEqual(160);
+    }
+  });
+  it('JSON-LD cannot close its script tag', () => {
+    expect(jsonLdTag({ a: '</script><b>' })).toBe('<script type="application/ld+json">{"a":"\\u003c/script>\\u003cb>"}</script>');
+  });
+  it('lessonPath', () => {
+    expect(lessonPath(l)).toBe('/learn/3-1-retry-storm/');
+  });
+});
+
+describe('course addresses', () => {
+  const by = idsBySlug(COURSE_SLUG);
+  it('the course root from the table of contents or a lesson page', () => {
+    expect(courseRoot('/learn/', by)).toBe('/learn/');
+    expect(courseRoot('/learn/index.html', by)).toBe('/learn/');
+    expect(courseRoot('/learn/3-1-retry-storm/', by)).toBe('/learn/');
+    expect(courseRoot('/learn/3-1-retry-storm', by)).toBe('/learn/');
+    expect(courseRoot('/x/learn/2-2-cache-stampede/', by)).toBe('/x/learn/');
+  });
+  it('the lesson an address names: old ?lesson= first, then the path', () => {
+    expect(lessonOf('/learn/', '?lesson=3.1', '/learn/', by)).toBe('3.1');
+    expect(lessonOf('/learn/3-1-retry-storm/', '?lang=en', '/learn/', by)).toBe('3.1');
+    expect(lessonOf('/learn/', '', '/learn/', by)).toBeNull();
+    expect(lessonOf('/learn/nope/', '', '/learn/', by)).toBeNull();
+  });
+  it('a lesson address keeps the other parameters and drops ?lesson=', () => {
+    expect(lessonHref('/learn/', '3.1', '?lang=en&lesson=3.1&theme=dark', COURSE_SLUG)).toBe('/learn/3-1-retry-storm/?lang=en&theme=dark');
+    expect(lessonHref('/learn/', null, '?lesson=3.1', COURSE_SLUG)).toBe('/learn/');
+    expect(lessonHref('/learn/', '9.9', '', COURSE_SLUG)).toBe('/learn/?lesson=9.9');
   });
 });
