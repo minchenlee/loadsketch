@@ -20,6 +20,12 @@ const files = import.meta.glob('./course/*.ts', { eager: true, import: 'default'
 /** Every course lesson, in course order (unit, then order). */
 export const COURSE: Lesson[] = Object.values(files).sort((a, b) => (a.unit ?? 0) - (b.unit ?? 0) || (a.order ?? 0) - (b.order ?? 0));
 
+/** Each lesson's file name without ".ts" ("3-1-retry-storm"), by number: the lesson's own path,
+ * /learn/3-1-retry-storm/. Renaming a lesson file changes its address (tests/seo.test.ts lists them). */
+export const COURSE_SLUG: Record<string, string> = Object.fromEntries(
+  Object.entries(files).map(([path, l]) => [l.id!, path.replace(/^.*\//, '').replace(/\.ts$/, '')]),
+);
+
 /** A course lesson by its number ("2.1"). */
 export const COURSE_BY_ID: Record<string, Lesson> = Object.fromEntries(COURSE.map((l) => [l.id!, l]));
 

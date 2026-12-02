@@ -2,7 +2,8 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { ENTRY_PATHS, ORIGIN, esc, sitemapXml } from '../src/seo/pages.ts';
+import { seoData } from '../src/seo/data.ts';
+import { ENTRY_PATHS, ORIGIN, esc, fillRoot, homeBody, learnBody, sitemapXml } from '../src/seo/pages.ts';
 
 const ROOT = join(import.meta.dirname, '..');
 
@@ -48,4 +49,49 @@ describe('entry pages', () => {
       for (const n of nodes) if (n.description) expect(n.description).toBe(desc);
     });
   }
+});
+
+// The lesson addresses (/learn/<slug>/). A renamed lesson file changes its address and breaks old
+// links: change this list only on purpose.
+const SLUGS = '0-0-how-a-website-works 0-1-read-a-run 1-1-littles-law 1-2-ceiling 1-3-bounded-queues 1-4-periodic-traffic 1-5-autoscaling 2-1-hit-ratio 2-2-cache-stampede 2-3-cold-cache-restart 2-4-replication-lag 2-5-sharding 2-6-scatter-gather-quorum 3-1-retry-storm 3-2-retry-budgets 3-3-rate-limiting 3-4-load-shedding 3-5-serverless-connections 4-1-slow-dependency 4-2-gray-failure 4-3-split-brain 4-4-region-cutover 4-5-control-plane-deps 4-6-bad-deploys 5-1-queues-absorb-bursts 5-2-at-least-once 5-3-fifo-hol-blocking 5-4-dual-writes-outbox 5-5-fanout-on-write 6-1-capstone-shortener 6-2-metastable-slack 6-3-incident-stripe 6-4-oncall-drills 6-5-architect-track'.split(' ');
+
+describe('seoData', () => {
+  const data = seoData();
+  it('has every lesson, with its file name as the slug', () => {
+    expect(data.lessons.map((l) => l.slug)).toEqual(SLUGS);
+    for (const l of data.lessons) expect(l.slug.startsWith(l.id.replace('.', '-') + '-'), l.slug).toBe(true);
+  });
+  it('gives every lesson English text: title, unit, first page, what it teaches', () => {
+    for (const l of data.lessons) {
+      expect(l.title.trim(), l.id).toBeTruthy();
+      expect(l.unitTitle.trim(), l.id).toBeTruthy();
+      expect(l.minutes, l.id).toBeGreaterThan(0);
+      expect(l.intro.length, l.id).toBeGreaterThan(0);
+      expect(l.learn.length, l.id).toBeGreaterThan(0);
+      // English, not the Chinese translation
+      expect([l.title, ...l.intro, ...l.learn].join(' '), l.id).not.toMatch(/[\u4e00-\u9fff]/);
+    }
+    expect(data.lessons.find((l) => l.id === '3.1')?.title).toBe('Retry storm');
+  });
+});
+
+describe('static page text', () => {
+  const data = seoData();
+  const href = (l: { id: string }) => `./?lesson=${l.id}`;
+  it('the course page links every lesson and has one h1', () => {
+    const body = learnBody(data, href);
+    expect(body.match(/<h1>/g)).toHaveLength(1);
+    expect(body).toContain('<h1>Learn system design by running it</h1>');
+    for (const l of data.lessons) expect(body).toContain(`href="./?lesson=${l.id}"`);
+  });
+  it('the intro page has the headline, one h1 and every lesson', () => {
+    const body = homeBody(data, href);
+    expect(body.match(/<h1>/g)).toHaveLength(1);
+    expect(body).toContain('Sketch a system. Send traffic. See what breaks first.');
+    expect(body.match(/<li>/g)).toHaveLength(data.lessons.length);
+  });
+  it('fillRoot fills the one empty root and refuses anything else', () => {
+    expect(fillRoot('<body><div id="root"></div></body>', '<p>x</p>')).toBe('<body><div id="root"><p>x</p></div></body>');
+    expect(() => fillRoot('<body></body>', 'x')).toThrow();
+  });
 });
