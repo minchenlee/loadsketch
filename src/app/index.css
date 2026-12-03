@@ -997,7 +997,8 @@ kbd {
 }
 
 /* The text the intro page, the course page and lesson pages carry before their script runs
-   (src/seo/pages.ts): readable on its own, and replaced when React mounts. No motion. */
+   (src/seo/pages.ts): readable on its own, and replaced when React mounts. No motion.
+   Hidden where scripts run: the has-js class and its rule are in each page's head, so it does not flash. */
 .seo-static { max-width: 44rem; margin: 0 auto; padding: 3rem 1.25rem; color: var(--ink-2); line-height: 1.6; }
 .seo-static h1 { color: var(--ink-strong); font-size: 1.875rem; font-weight: 600; line-height: 1.25; margin: 0.5rem 0 1rem; }
 .seo-static h2 { color: var(--ink-strong); font-size: 1.25rem; font-weight: 600; margin: 2rem 0 0.5rem; }
