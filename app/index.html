@@ -1,13 +1,13 @@
 <!doctype html>
-<html lang="zh-Hant">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" type="image/svg+xml" href="/src/app/assets/favicon.svg" />
-    <title>loadsketch</title>
-    <meta name="description" content="Put components on a canvas, connect them, send traffic, and see what breaks first." />
-    <meta property="og:title" content="loadsketch" />
-    <meta property="og:description" content="Put components on a canvas, connect them, send traffic, and see what breaks first." />
+    <title>loadsketch: system design simulator</title>
+    <meta name="description" content="Build a system design on a canvas, send traffic, and see where requests queue and what breaks first. Free, in your browser, no sign-up." />
+    <meta property="og:title" content="loadsketch: system design simulator" />
+    <meta property="og:description" content="Build a system design on a canvas, send traffic, and see where requests queue and what breaks first. Free, in your browser, no sign-up." />
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://loadsketch.mclee.dev/app/" />
     <meta property="og:image" content="https://loadsketch.mclee.dev/og.png" />
@@ -15,6 +15,8 @@
     <meta property="og:image:height" content="630" />
     <meta property="og:image:alt" content="A retry storm in loadsketch: the API servers stay overloaded after the traffic spike ends" />
     <meta name="twitter:card" content="summary_large_image" />
+    <link rel="canonical" href="https://loadsketch.mclee.dev/app/" />
+    <script type="application/ld+json">{"@context": "https://schema.org", "@type": "WebApplication", "name": "loadsketch simulator", "url": "https://loadsketch.mclee.dev/app/", "applicationCategory": "EducationalApplication", "operatingSystem": "Web browser", "description": "Build a system design on a canvas, send traffic, and see where requests queue and what breaks first. Free, in your browser, no sign-up.", "isAccessibleForFree": true, "license": "https://github.com/minchenlee/loadsketch/blob/main/LICENSE", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}}</script>
     <script>
       // Pick the theme before first paint: ?theme=, then the saved choice, then the system setting.
       (function () {

@@ -1,4 +1,5 @@
-// The course page (/learn/): the table of contents, and one lesson at a time. A lesson is steps on
+// The course page (/learn/): the table of contents, and one lesson at a time, each at its own path
+// (/learn/3-1-retry-storm/, src/course/route.ts). A lesson is steps on
 // the left (read, guess, run, see the answers, the challenges) and the simulator on the right: the
 // app in an iframe with ?embed=1&course=1, which tells this page about every run
 // (src/app/courseBridge.ts). Every answer and verdict is read from that run. Progress is kept in
@@ -29,8 +30,17 @@ import { loadExample, loadScenario } from './examples.ts';
 import { readings, type Row } from './measures.ts';
 import { ProseBlocks } from '../app/components/Prose.tsx';
 import { calcParts } from './calc.ts';
+import { COURSE_SLUG } from '../learn/course.ts';
+import { courseRoot, idsBySlug, lessonHref, lessonOf } from './route.ts';
 
-const APP = '../app/';
+const BY_SLUG = idsBySlug(COURSE_SLUG);
+/** The course's folder ("/learn/"), from the address the page opened at: a lesson page is one level
+ * deeper, so links resolve from here, not from the current address. */
+const ROOT = courseRoot(location.pathname, BY_SLUG);
+const fromRoot = (rel: string) => new URL(rel, new URL(ROOT, location.href)).pathname;
+const APP = fromRoot('../app/');
+const HOME = fromRoot('../');
+const SITE = 'https://loadsketch.mclee.dev';
 type Theme = 'light' | 'dark';
 
 /** The same order as the simulator: ?lang=, then the saved choice, then the browser language. */
@@ -53,21 +63,24 @@ const save = (key: string, value: string) => {
   }
 };
 
-/** The lesson in the address (?lesson=3.1), followed through back and forward. */
+/** The lesson in the address (/learn/3-1-retry-storm/, or an old ?lesson=3.1), followed through back
+ * and forward. An old ?lesson= address is replaced by the lesson's own path. */
 function useRoute(): [string | null, (id: string | null) => void] {
-  const read = () => new URLSearchParams(location.search).get('lesson');
-  const [id, setId] = useState<string | null>(read);
+  const read = () => lessonOf(location.pathname, location.search, ROOT, BY_SLUG);
+  const [id, setId] = useState<string | null>(() => {
+    const first = read();
+    if (first && COURSE_SLUG[first] && new URLSearchParams(location.search).has('lesson')) {
+      history.replaceState(null, '', lessonHref(ROOT, first, location.search, COURSE_SLUG) + location.hash);
+    }
+    return first;
+  });
   useEffect(() => {
     const onPop = () => setId(read());
     addEventListener('popstate', onPop);
     return () => removeEventListener('popstate', onPop);
   }, []);
   const go = useCallback((next: string | null) => {
-    const q = new URLSearchParams(location.search);
-    if (next) q.set('lesson', next);
-    else q.delete('lesson');
-    const s = q.toString();
-    history.pushState(null, '', s ? `?${s}` : location.pathname);
+    history.pushState(null, '', lessonHref(ROOT, next, location.search, COURSE_SLUG));
     setId(next);
     scrollTo(0, 0);
   }, []);
@@ -113,7 +126,7 @@ function Bar({ lang, theme, onLang, onTheme, onHome, onGlossary, charts, panel }
   const panelLabel = panel ? (panel.open ? t('Hide lesson panel') : t('Show lesson panel (step {n} of {all})', { n: panel.step, all: panel.total })) : '';
   return (
     <header className="course-bar panel flex items-center gap-2 border-b px-3 py-2">
-      <a href="../" className="flex shrink-0 items-center gap-2" aria-label="loadsketch">
+      <a href={HOME} className="flex shrink-0 items-center gap-2" aria-label="loadsketch">
         <img src={logoBlack} alt="" width={24} height={24} className="dark:hidden" />
         <img src={logoWhite} alt="" width={24} height={24} className="hidden dark:block" />
         <span className="course-wide text-[16px] font-semibold">loadsketch</span>
@@ -489,7 +502,7 @@ function Catalog({ progress, open }: { progress: Progress; open: (id: string) =>
                   ) : (
                     <a
                       className="course-row-in course-row-link"
-                      href={`?lesson=${l.id}`}
+                      href={lessonHref(ROOT, l.id, '', COURSE_SLUG)}
                       onClick={(e) => {
                         if (e.metaKey || e.ctrlKey || e.shiftKey) return;
                         e.preventDefault();
@@ -1454,8 +1467,13 @@ function Course() {
   const lessonPages = useMemo(() => (lesson ? pagesOf(lesson) : []), [lesson]);
   const lessonStep = entry && lesson ? clampStep((progress[entry.id] ?? EMPTY).step, lessonPages) : 0;
   useEffect(() => {
-    document.title = entry && lesson ? t('{id} {title} · loadsketch course', { id: entry.id, title: t(entry.title) }) : t('loadsketch course');
+    document.title = entry && lesson ? t('{title}: system design lesson {id} | loadsketch', { id: entry.id, title: t(entry.title) }) : t('Learn system design by running it: a free course | loadsketch');
   }, [entry, lesson, lang]);
+  useEffect(() => {
+    // the page's canonical address follows the lesson shown (an old ?lesson= link included)
+    const link = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
+    if (link) link.href = SITE + lessonHref('/learn/', entry && lesson ? entry.id : null, '', COURSE_SLUG);
+  }, [entry, lesson]);
   const pickLanguage = (l: Lang) => {
     save('loadsketch-lang', l);
     setL(l);
