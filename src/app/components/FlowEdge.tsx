@@ -13,6 +13,7 @@ import { EDGE_IN_MS, enterDelay, tiltPoint, useTilt } from '../motion.ts';
 import { fmtN } from '../ui.ts';
 import { useTick } from '../useTick.ts';
 import { t } from '../../i18n/index.ts';
+import { STORE_KINDS } from '../../schema/kinds.ts';
 import { edgeFailShare } from '../../engine/index.ts';
 
 type Pt = [number, number];
@@ -80,8 +81,6 @@ function lengths(pts: Pt[]): number[] {
   for (let i = 1; i < pts.length; i++) acc.push(acc[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
   return acc;
 }
-
-const STORE_KINDS = new Set(['database', 'sharded_db', 'object_storage']);
 
 /** A cache connected straight to a store: the engine runs the edge as read-through / write-through. */
 function useThrough(source: string, target: string): boolean {

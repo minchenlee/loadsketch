@@ -569,6 +569,9 @@ export const KINDS: Record<string, KindSpec> = {
 
 export const KIND_NAMES = Object.keys(KINDS);
 
+/** Data stores: a cache reads through to them, and a write fans out to each one. The schema checks, the engine and the canvas all use this one set. */
+export const STORE_KINDS: ReadonlySet<string> = new Set(['database', 'sharded_db', 'object_storage']);
+
 /** The custom service (roadmap-next M7): not allowed in practice problems (Q20). */
 export const CUSTOM_KIND = 'custom';
 
