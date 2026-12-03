@@ -30,7 +30,7 @@ function hits(paths: string[], re: RegExp): string[] {
 
 describe('conventions', () => {
   it('the UI has no native <select> or <input type="number"> (AGENTS.md rule 4)', () => {
-    const found = hits(files('src', /\.tsx$/), /<select\b|type=["'{]+number\b/);
+    const found = hits(files('src', /\.tsx$/), /<select[\s>]|\btype\s*=\s*["'{]+\s*number\b/);
     expect(found, [
       'A native <select> or number input looks different in every browser and does not match the glass menus.',
       'Use Select or NumberField from src/app/components/Select.tsx instead:',
