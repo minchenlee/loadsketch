@@ -18,6 +18,14 @@
     <link rel="canonical" href="https://loadsketch.mclee.dev/learn/" />
     <script type="application/ld+json">{"@context": "https://schema.org", "@type": "Course", "name": "loadsketch course: learn system design by running it", "url": "https://loadsketch.mclee.dev/learn/", "description": "Free interactive system design course for beginners: guess, run a real simulation, then fix the design. Queueing, caching, retry storms, circuit breakers and more.", "provider": {"@type": "Organization", "name": "loadsketch", "url": "https://loadsketch.mclee.dev/"}, "isAccessibleForFree": true, "inLanguage": ["en", "zh-Hant"], "educationalLevel": "Beginner", "license": "https://github.com/minchenlee/loadsketch/blob/main/LICENSE", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD", "category": "Free"}, "hasCourseInstance": {"@type": "CourseInstance", "courseMode": "Online", "courseWorkload": "PT14H"}}</script>
     <script>
+      // Scripts run here, so the page's own script will draw it: hide the text in #root that is
+      // there for search engines (src/seo/pages.ts), so it does not flash before React mounts.
+      document.documentElement.classList.add('has-js');
+    </script>
+    <style>
+      .has-js .seo-static { display: none; }
+    </style>
+    <script>
       // Pick the theme before first paint: ?theme=, then the saved choice, then the system setting.
       (function () {
         var q = new URLSearchParams(location.search).get('theme');

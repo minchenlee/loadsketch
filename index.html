@@ -22,6 +22,14 @@
       if (location.hash.indexOf('#s=') === 0) location.replace('./app/' + location.search + location.hash);
     </script>
     <script>
+      // Scripts run here, so the page's own script will draw it: hide the text in #root that is
+      // there for search engines (src/seo/pages.ts), so it does not flash before React mounts.
+      document.documentElement.classList.add('has-js');
+    </script>
+    <style>
+      .has-js .seo-static { display: none; }
+    </style>
+    <script>
       // Pick the theme before first paint: ?theme=, then the saved choice, then the system setting.
       (function () {
         var q = new URLSearchParams(location.search).get('theme');

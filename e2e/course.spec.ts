@@ -42,6 +42,25 @@ test('course: the table of contents lists 7 units and 34 lessons, unwritten ones
   expect(errors).toEqual([]);
 });
 
+test('the text for search engines stays hidden in a browser that runs scripts, and shows without them', async ({ browser }) => {
+  for (const path of ['/', '/learn/', '/learn/3-1-retry-storm/']) {
+    // scripts on, the page's own script not loaded yet (blocked here): nothing flashes
+    const js = await browser.newContext();
+    const page = await js.newPage();
+    await page.route(/\/src\/(site|course)\/main\.tsx/, (r) => r.abort());
+    await page.goto(path);
+    await expect(page.locator('.seo-static'), path).toHaveCount(1);
+    await expect(page.locator('.seo-static'), path).toBeHidden();
+    await js.close();
+    // scripts off: the text is there to read
+    const off = await browser.newContext({ javaScriptEnabled: false });
+    const p2 = await off.newPage();
+    await p2.goto(path);
+    await expect(p2.locator('.seo-static h1'), path).toBeVisible();
+    await off.close();
+  }
+});
+
 test('course: each lesson has its own address; old ?lesson= links still open it', async ({ page, request }) => {
   // without JavaScript: the lesson page carries its own title, heading, intro and canonical address
   const raw = await (await request.get('/learn/3-1-retry-storm/')).text();
