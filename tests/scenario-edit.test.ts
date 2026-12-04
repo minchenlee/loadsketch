@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { checkScenario, ScenarioSchema, SCENARIO_SCHEMA, type Scenario, type ScenarioEvent } from '../src/schema/design.ts';
 import { EVENT_SPEC, EVENT_SPECS, eventMarks, eventNodes, instanceCount, newEvent, retype, usableTypes } from '../src/app/scenarioEdit.ts';
 import { simulate } from '../src/engine/index.ts';
-import { design, scenario } from './helpers.ts';
+import { cpuMs, design, scenario } from './helpers.ts';
 
 const d = design(
   [
@@ -92,12 +92,14 @@ describe('review fixes', () => {
   });
 
   it('the engine does not hang on a pause as long as its period: the node just stays stopped', () => {
-    const t0 = performance.now();
-    const r = simulate(
-      design([['u', 'client'], ['s', 'service']], [['u', 's']]),
-      scenario({ durationS: 5, warmupS: 0, traffic: { rps: 50, clientTimeoutMs: 1000 }, events: [{ type: 'pause', atS: 1, node: 's', everyS: 0.1, pauseMs: 60000 }] }),
-    );
-    expect(performance.now() - t0).toBeLessThan(3000);
+    let r!: ReturnType<typeof simulate>;
+    const ms = cpuMs(() => {
+      r = simulate(
+        design([['u', 'client'], ['s', 'service']], [['u', 's']]),
+        scenario({ durationS: 5, warmupS: 0, traffic: { rps: 50, clientTimeoutMs: 1000 }, events: [{ type: 'pause', atS: 1, node: 's', everyS: 0.1, pauseMs: 60000 }] }),
+      );
+    });
+    expect(ms).toBeLessThan(3000);
     expect(r.summary.fail.timeout).toBeGreaterThan(0);
   });
 

@@ -16,7 +16,7 @@ import { KeySampler, keyBucket, makeRng, sampleDuration, sampleExp, type Rng } f
 import { ekm1, mgc } from './theory.ts';
 import { ROLLOUT_KINDS, planScale, scaleDesign, scaleLive, scaleResult, scaleWindow, type ScalePlan } from './scale.ts';
 import { getLocaleInfo, t, tx } from '../i18n/index.ts';
-import { KINDS, fanoutApplies, resolveParams, type Dist, type ResolvedParams } from '../schema/kinds.ts';
+import { KINDS, STORE_KINDS, fanoutApplies, resolveParams, type Dist, type ResolvedParams } from '../schema/kinds.ts';
 import {
   RESULT_SCHEMA,
   edgeId,
@@ -51,7 +51,6 @@ const CACHE_SET = 2;
 const CACHE_DEL = 3;
 type Op = 0 | 1 | 2 | 3;
 
-const STORE_KINDS = new Set(['database', 'sharded_db', 'object_storage']);
 const isStoreCall = (s: Step): s is Extract<Step, { t: 'call' }> => s.t === 'call' && STORE_KINDS.has(s.edge.to.kind);
 const isQueueCall = (s: Step): s is Extract<Step, { t: 'call' }> => s.t === 'call' && s.edge.to.kind === 'queue';
 

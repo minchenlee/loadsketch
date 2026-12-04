@@ -43,8 +43,8 @@ node scripts/check-agents-md.ts
 1. **修前要失敗。** 修 bug 或改引擎行為時，先寫一個在修改前會失敗的測試，確認它失敗，再改程式碼。
 2. **golden 測試。** `tests/golden.test.ts` 用固定 seed 跑每個範例，記下結果的雜湊（`tests/golden.json`）。只改結構、不改行為時，雜湊必須完全一樣。有意改變行為時，用 `UPDATE_GOLDEN=1` 更新，並在 commit 訊息寫原因。
 3. **i18n。** 英文是原文，也是訊息 id：介面文字寫成英文，`t('…')` 立刻翻譯，`tx('…')` 只標記、顯示時才翻譯。範例和練習題的 JSON 也只寫英文。改完跑 `node scripts/i18n-extract.ts`，它把新的 id 加進 `src/i18n/zh-TW.ts`（值是空字串）；會中文就補上繁中，不會就留空。`npm run i18n:check` 會列出缺中文的訊息但不失敗；中英文引數不一致或 `zh-TW.ts` 過時才失敗。main 每晚跑 `npm run i18n:strict`，缺中文就失敗。同一句英文要有兩種中文時，第二個 id 加語境標記（`Off@@not-used`）；`t()` 顯示前會去掉 `@@` 之後的字（只對 `zh-TW.ts` 裡有的 id；使用者自己的文字含 `@@` 照原樣顯示）。改了一句英文，它的中文要跟著搬：抽取器會印出最像的舊 id 和它的中文。
-4. **不用 HTML `<select>` 和 `<input type="number">`。** 用 `src/app/components/Select.tsx` 的 `Select` 和 `NumberField`。e2e 會檢查（`e2e/app.spec.ts` 的 "dropdowns are our own menus"）。
-5. **速度預算看 CPU 時間。** 測試要檢查「跑得夠快」時，用 `tests/helpers.ts` 的 `cpuMs()`，不要用牆上時間：機器忙的時候牆上時間會變長。
+4. **不用 HTML `<select>` 和 `<input type="number">`。** 用 `src/app/components/Select.tsx` 的 `Select` 和 `NumberField`。`tests/conventions.test.ts` 掃整個 `src/` 檢查；e2e 另外測鍵盤操作（`e2e/app.spec.ts` 的 "dropdowns are our own menus"）。
+5. **速度預算看 CPU 時間。** 測試要檢查「跑得夠快」時，用 `tests/helpers.ts` 的 `cpuMs()`，不要用牆上時間：機器忙的時候牆上時間會變長。`tests/conventions.test.ts` 擋測試裡的 `performance.now()`（等候用的逾時 deadline 不算預算，可以用 `Date.now()`）。
 6. **格式只加不改。** `loadsketch/design@1` 只加選填欄位，不改已有欄位的意思；舊的設計檔和分享連結要能打開。格式改了要跑 `npm run schema`（`tests/format.test.ts` 會檢查 `schema/` 有沒有更新）。
 7. **改 UI 先讀 `docs/design-system.md`。** 玻璃只給浮在別的內容上面的東西；彈性曲線只用在 `transform`；資料（數字、圖表、請求的點）不加裝飾動畫；連線和箭頭是灰色；類別色光暈保持很淡；每個新動畫都要在 `prefers-reduced-motion` 時關閉。改了這些規則，要一起改那份文件。
 8. **合併流程。** 不要直接 push 到 main，main 有 GitHub ruleset 擋、沒有例外。一律開 PR，等 CI 的 `check` 和 `e2e` 兩個 job 通過後再用 squash 合併。Workers Builds 在 PR branch 上失敗是常態，不擋合併。
@@ -53,16 +53,15 @@ node scripts/check-agents-md.ts
 
 照順序改。漏改時，括號裡的測試會失敗。
 
-1. `src/schema/kinds.ts` 的 `KINDS`：加一項。`station`（有實例、槽和排隊）和 `routing`（`one`／`plan`／`leaf`／`queue`）決定引擎走哪條共用路徑；`params` 用 `ParamSpec`，Inspector 的欄位由它自動產生。`label`、`summary`、參數的 `label`、`help` 是中文訊息 id。
+1. `src/schema/kinds.ts` 的 `KINDS`：加一項。`station`（有實例、槽和排隊）和 `routing`（`one`／`plan`／`leaf`／`queue`）決定引擎走哪條共用路徑；`params` 用 `ParamSpec`，Inspector 的欄位由它自動產生。`label`、`summary`、參數的 `label`、`help` 是英文訊息 id。資料儲存類的元件（cache 讀穿到它、扇出寫入每一份）也加進同一個檔的 `STORE_KINDS`；設計檢查、引擎和畫布都用這一份。
 2. `src/schema/design.ts`：
    - `nodeSchemas`：只有這種元件才有的頂層欄位（例如 `replicaRegion`）。
-   - `STORE_KINDS`（cache 讀穿到它、扇出寫入每一份）和 `PAUSABLE`（能收 `pause` 事件）：屬於這類就加進去。
+   - `PAUSABLE`（能收 `pause` 事件）：屬於這類就加進去。
    - `checkDesign()` 裡有依種類的檢查；需要就加。
 3. `src/engine/sim.ts`：
    - `handle()` 的 `switch (n.kind)`：請求到達時走哪條路（轉送、平衡、排隊）。
    - `runJob()` 的 `switch (n.kind)`：一個工作在實例上怎麼做完。
    - `buildPlan()`：`routing: 'plan'` 的元件怎麼決定要呼叫哪些下游。
-   - 檔案開頭的 `STORE_KINDS`：和 `src/schema/design.ts`、`src/app/components/FlowEdge.tsx` 的 `STORE_KINDS` 要一致（三份）。
 4. `src/engine/scale.ts`：`ROLLOUT_KINDS`（能部署新版本）；`nodeMaxK()` 決定這種元件最多能縮幾倍。
 5. `src/learn/cost.ts`：`MACHINE`（按台計價）或 `MANAGED`（託管，按請求計價），擇一。
 6. `src/learn/constraints.ts` 的 `KIND_POINTS`：複雜度點數。
