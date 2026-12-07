@@ -1,6 +1,6 @@
 // A button that opens a menu of actions (the file menu and the "more" menu of the top bar).
 // The menu is rendered in a portal with fixed coordinates, as the Select menu is.
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 export interface MenuItem {
@@ -43,6 +43,15 @@ export function Menu({ items, children, className = 'btn', align, title, ...aria
     setPos(null);
     if (focus) btn.current?.focus();
   };
+  // a menu wider than the room beside its button (a phone) moves back inside the window
+  useLayoutEffect(() => {
+    const el = menu.current;
+    if (!pos || !el) return;
+    const w = el.offsetWidth;
+    const room = window.innerWidth - 8;
+    if (pos.left !== undefined && pos.left + w > room && pos.left > 8) setPos({ ...pos, left: Math.max(8, room - w) });
+    else if (pos.right !== undefined && pos.right + w > room && pos.right > 8) setPos({ ...pos, right: Math.max(8, room - w) });
+  }, [pos]);
   const entries = () => [...(menu.current?.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemradio"]') ?? [])];
 
   useEffect(() => {
@@ -106,7 +115,7 @@ export function Menu({ items, children, className = 'btn', align, title, ...aria
       </button>
       {pos &&
         createPortal(
-          <div ref={menu} id={id} role="menu" aria-label={aria['aria-label']} className="sd-menu" data-end={align === 'end' || undefined} style={{ ...pos, minWidth: 190, maxHeight: `calc(100dvh - ${pos.top + 8}px)` }} onKeyDown={onKey}>
+          <div ref={menu} id={id} role="menu" aria-label={aria['aria-label']} className="sd-menu" data-end={align === 'end' || undefined} style={{ ...pos, minWidth: 190, maxWidth: 'calc(100vw - 16px)', maxHeight: `calc(100dvh - ${pos.top + 8}px)` }} onKeyDown={onKey}>
             {items.map((it, i) => [
               it.sep && <div key={`s${i}`} role="separator" className="sd-menu-sep" />,
               <button

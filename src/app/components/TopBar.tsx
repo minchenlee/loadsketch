@@ -166,7 +166,7 @@ export function TopBar() {
       {/* the design: its name, and next to it what you do with the file */}
       <input
         className="field sd-name w-[340px] shrink font-medium"
-        style={{ minWidth: 140 }}
+        style={{ minWidth: 120 }}
         value={doc.name}
         aria-label={t('Design name')}
         onChange={(e) => useApp.getState().rename(e.target.value)}

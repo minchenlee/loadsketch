@@ -34,6 +34,9 @@ const PHONE_ZOOM = 0.65;
  * (where the traffic starts). The part of the canvas under the run card and an open drawer is not counted,
  * and neither is the part beside an open design brief.
  */
+/** How much of the canvas's bottom a phone covers: the run card, and under it an open drawer. */
+const phoneCovered = () => (sheetOf(useApp.getState()) ? Math.min(innerHeight * 0.56, 520) + 66 : 112);
+
 function firstView(nodes: SdNode[], w: number, h: number): Viewport {
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (const n of nodes) {
@@ -53,7 +56,7 @@ function firstView(nodes: SdNode[], w: number, h: number): Viewport {
     const v = getViewportForBounds(bounds, w, Math.max(200, h - top), FIT.minZoom, FIT.maxZoom, FIT.padding);
     return { ...v, y: v.y + top };
   }
-  const covered = sheetOf(useApp.getState()) ? Math.min(innerHeight * 0.56, 520) + 66 : 112;
+  const covered = phoneCovered();
   // a design brief's bar is at the top of the canvas
   const card = document.querySelector<HTMLElement>('.sd-brief');
   const top = card ? card.offsetHeight + 16 : 0;
@@ -218,6 +221,32 @@ function useCentreAsked() {
 }
 
 /**
+ * A phone: the settings drawer covers the lower part of the canvas. The card whose settings it
+ * shows moves to the part still in view, at the same zoom; one already there stays where it is.
+ */
+function useClearOfDrawer() {
+  const sheet = useApp(sheetOf);
+  const selected = useApp((s) => s.selected);
+  const { getViewport, setViewport } = useReactFlow();
+  const flow = useStoreApi();
+  useEffect(() => {
+    if (!isPhone() || sheet !== 'inspector' || selected?.type !== 'node') return;
+    const n = useApp.getState().nodes.find((x) => x.id === selected.id);
+    if (!n) return;
+    const { width, height } = flow.getState();
+    const v = getViewport();
+    const w = (n.measured?.width ?? NODE_W) * v.zoom;
+    const h = (n.measured?.height ?? 84) * v.zoom;
+    const left = n.position.x * v.zoom + v.x;
+    const top = n.position.y * v.zoom + v.y;
+    const free = Math.max(120, height - phoneCovered());
+    const x = left < 8 || left + w > width - 8 ? v.x + (width - w) / 2 - left : v.x;
+    const y = top < 8 || top + h > free - 8 ? v.y + (free - h) / 2 - top : v.y;
+    if (x !== v.x || y !== v.y) void setViewport({ x, y, zoom: v.zoom }, { duration: reducedMotion() ? 0 : 300 });
+  }, [sheet, selected, getViewport, setViewport, flow]);
+}
+
+/**
  * A dragged card swings from the point it is held by: it leans against the direction it moves in,
  * and springs back level when it is let go.
  */
@@ -310,6 +339,7 @@ export function Canvas() {
   const { screenToFlowPosition } = useReactFlow();
   const fly = useFlight(nodes);
   useRefitOnLimit();
+  useClearOfDrawer();
   useRefitAsked();
   useCentreAsked();
   const tilt = useDragTilt();

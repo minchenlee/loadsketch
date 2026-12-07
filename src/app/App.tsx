@@ -170,7 +170,8 @@ function Shell() {
       <ReactFlowProvider>
         <div className="sd-phone flex h-full flex-col">
           <TopBar />
-          <main className="relative min-h-0 min-w-0 flex-1">
+          {/* overflow-hidden: the closed drawer waits under the bottom edge, and must not make the page scroll */}
+          <main className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
             <Canvas />
             <PracticeOverlay />
             {/* the run controls float over the canvas, and move up to stay above an open drawer */}

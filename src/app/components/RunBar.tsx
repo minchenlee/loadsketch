@@ -229,7 +229,7 @@ export function RunBar() {
       )}
       {/* on a phone only the icon: the panel opens in the drawer */}
       <button
-        className="btn shrink-0"
+        className="btn sd-run-limit shrink-0"
         onClick={openLimit}
         disabled={active}
         title={t('Raise steady traffic step by step to find about how many requests per second this design holds')}

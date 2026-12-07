@@ -464,6 +464,15 @@ html.site body {
   .site-nav .btn {
     padding-inline: 7px;
   }
+  /* the one button with a long label gives way before the bar runs off the screen */
+  .site-nav .btn-primary {
+    display: block;
+    flex-shrink: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
   .site-slides {
     --slide: 90vw;
     gap: 14px;
@@ -616,6 +625,13 @@ html.site body {
 }
 @keyframes site-foot-in {
   from { opacity: 0; transform: translateY(4px); }
+}
+
+/* a narrow phone: the logo stands for the name, so the buttons fit */
+@media (max-width: 420px) {
+  .site-word {
+    display: none;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
