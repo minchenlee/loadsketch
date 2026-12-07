@@ -898,32 +898,44 @@ kbd {
 
 /* ---- The phone layout (phone.ts, components/Phone.tsx): the canvas alone, the panels in drawers */
 
+/* The layout's own rules follow the .sd-phone class (phone.ts decides when), not a width of their own. */
+/* what the phone layout leaves out of a bar; !important because .btn sets its own display */
+.sd-phone .sd-desk { display: none !important; }
+.sd-phone .sd-name { flex: 1; width: auto; min-width: 0 !important; text-overflow: ellipsis; }
+/* the run bar: the controls on one row, the scenario on the next */
+.sd-phone .sd-runbar {
+  height: auto;
+  flex-wrap: wrap;
+  row-gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  background: var(--glass-bg) !important;
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  box-shadow: 0 8px 24px -10px rgb(0 0 0 / 0.35);
+}
+/* above an open drawer: the play controls only; the scenario is in the drawer's own tab */
+.sd-runcard[data-up] .sd-run-break,
+.sd-runcard[data-up] .sd-run-break ~ *:not(.sd-run-error) { display: none !important; }
+/* the zoom buttons stay clear of the card */
+.sd-phone .react-flow__controls { margin-bottom: 118px; }
+.sd-phone .react-flow__attribution { display: none; }
+.sd-phone .sd-run-break { display: block; flex-basis: 100%; height: 0; }
+.sd-phone .sd-run-scenario { flex: 1; width: auto; }
+.sd-phone .sd-run-error { flex-basis: 100%; margin: 0; white-space: normal; }
+/* Find limit goes at the end of the first row: the second is the scenario's, which needs the width to be read */
+.sd-phone .sd-run-break, .sd-phone .sd-run-break ~ * { order: 1; }
+.sd-phone .sd-run-break ~ .sd-run-limit { order: 0; margin-left: auto; }
+/* during a run it does nothing, and the row is the play controls' and the clock's */
+.sd-phone .sd-run-limit:disabled { display: none; }
+/* a practice problem's card stays clear of the run card, and of an open drawer; it scrolls when it is taller */
+.sd-phone [data-testid='practice-overlay'] { max-height: calc(100% - 132px); }
+.sd-phone main:has(> .sd-drawer[data-open]) [data-testid='practice-overlay'] { max-height: calc(100% - var(--drawer-h) - 76px); }
+.sd-phone .sd-brief { overflow-y: auto; overscroll-behavior: contain; }
+/* a finger needs a larger target than the point it sees */
+.sd-phone .react-flow__handle::after { content: ''; position: absolute; inset: -12px; }
 @media (max-width: 480px) {
-  /* what the phone layout leaves out of a bar; !important because .btn sets its own display */
-  .sd-phone .sd-desk { display: none !important; }
-  .sd-phone .sd-name { flex: 1; width: auto; min-width: 0 !important; }
-  /* the run bar: the controls on one row, the scenario on the next */
-  .sd-phone .sd-runbar {
-    height: auto;
-    flex-wrap: wrap;
-    row-gap: 6px;
-    padding: 8px 10px;
-    border: 1px solid var(--line-strong);
-    border-radius: 14px;
-    background: var(--glass-bg) !important;
-    -webkit-backdrop-filter: var(--glass-blur);
-    backdrop-filter: var(--glass-blur);
-    box-shadow: 0 8px 24px -10px rgb(0 0 0 / 0.35);
-  }
-  /* above an open drawer: the play controls only; the scenario is in the drawer's own tab */
-  .sd-runcard[data-up] .sd-run-break,
-  .sd-runcard[data-up] .sd-run-break ~ *:not(.sd-run-error) { display: none !important; }
-  /* the zoom buttons stay clear of the card */
-  .sd-phone .react-flow__controls { margin-bottom: 118px; }
-  .sd-phone .react-flow__attribution { display: none; }
-  .sd-phone .sd-run-break { display: block; flex-basis: 100%; height: 0; }
-  .sd-phone .sd-run-scenario { flex: 1; width: auto; }
-  .sd-phone .sd-run-error { flex-basis: 100%; margin: 0; white-space: normal; }
   /* dialogs: nearly the whole screen */
   .sd-backdrop { padding: 10px !important; }
   /* the examples: the categories become one row to swipe, the cards one column */
@@ -933,8 +945,9 @@ kbd {
   .sd-ex-nav button { width: auto; flex: none; white-space: nowrap; }
   .sd-ex-tier { display: contents; }
   .sd-ex-tier-name, .sd-ex-rule { display: none; }
-  /* a finger needs a larger target than the point it sees */
-  .sd-phone .react-flow__handle::after { content: ''; position: absolute; inset: -12px; }
+  /* a dialog's title row: the line that explains it goes under the title */
+  .sd-dialog-head { flex-wrap: wrap; row-gap: 4px; }
+  .sd-dialog-sub { order: 1; flex-basis: 100%; }
 }
 .sd-run-break { display: none; }
 .sd-phone { --drawer-h: min(56dvh, 520px); --sheet: cubic-bezier(0.32, 0.72, 0, 1); }

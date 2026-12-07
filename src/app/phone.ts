@@ -1,10 +1,21 @@
-// The phone layout: a window this narrow shows the canvas alone, and the component list, the
+// The phone layout: a window too narrow for the panels shows the canvas alone, and the component list, the
 // settings and the charts come up from the bottom as drawers (components/Phone.tsx).
 import { useSyncExternalStore } from 'react';
 import type { Drawer } from './store.ts';
 
-const QUERY = '(max-width: 480px)';
-const mq = () => window.matchMedia(QUERY);
+/**
+ * The widest window that gets the phone layout. The wide layout needs about 940 px (its run bar, in English): under that its
+ * top bar and run bar are cut off and the panels leave the canvas a strip. So a phone on its side
+ * (wide, but too short for the panels) and a small tablet get the phone layout too.
+ * A frame (?embed=1) keeps the narrow limit: the page around it picks its layout (the intro site,
+ * the course page), and those frames are narrow on a wide screen too.
+ */
+export const PHONE_MAX = 940;
+const FRAME_MAX = 480;
+const framed = () => new URLSearchParams(location.search).get('embed') === '1';
+// read when asked, not when the module loads: the unit tests load it without a window
+const query = () => (framed() ? `(max-width: ${FRAME_MAX}px)` : `(max-width: ${PHONE_MAX}px), (max-width: 960px) and (max-height: 480px)`);
+const mq = () => window.matchMedia(query());
 
 /** The window is phone-sized now. */
 export const isPhone = () => mq().matches;

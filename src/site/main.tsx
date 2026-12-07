@@ -474,7 +474,7 @@ function Site() {
         <nav className="site-nav flex items-center gap-2 px-3 py-2">
           <img src={logoBlack} alt="" width={26} height={26} className="shrink-0 dark:hidden" />
           <img src={logoWhite} alt="" width={26} height={26} className="hidden shrink-0 dark:block" />
-          <span className="text-[16px] font-semibold">loadsketch</span>
+          <span className="site-word text-[16px] font-semibold">loadsketch</span>
           <span className="flex-1" />
           <LangMenu lang={lang} pick={pickLanguage} testid="site-lang" className="btn" labelClass="hidden sm:inline" />
           <button className="btn" onClick={flipTheme} aria-label={t('Dark / light')} title={t('Dark / light')} data-testid="site-theme">

@@ -16,10 +16,10 @@ export function PracticeDialog({ onClose }: { onClose: () => void }) {
   return createPortal(
     <div className="sd-backdrop fixed inset-0 z-50 flex items-center justify-center p-6" data-closing={closing || undefined} onMouseDown={(e) => e.target === e.currentTarget && close()}>
       <div ref={box} role="dialog" aria-modal="true" aria-label={t('Practice')} className="panel sd-dialog flex max-h-[90vh] w-[min(980px,100%)] flex-col overflow-hidden rounded-xl border shadow-2xl" data-testid="practice">
-        <div className="flex shrink-0 items-center gap-3 border-b border-[var(--line)] px-4 py-3">
-          <Dumbbell size={18} className="muted" />
-          <div className="text-[16px] font-semibold">{t('Practice')}</div>
-          <div className="muted text-[13px]">{t('Pick one to start: it loads on the canvas, and its goals show at the top right of the canvas.')}</div>
+        <div className="sd-dialog-head flex shrink-0 items-center gap-3 border-b border-[var(--line)] px-4 py-3">
+          <Dumbbell size={18} className="muted shrink-0" />
+          <div className="shrink-0 whitespace-nowrap text-[16px] font-semibold">{t('Practice')}</div>
+          <div className="sd-dialog-sub muted text-[13px]">{t('Pick one to start: it loads on the canvas, and its goals show at the top right of the canvas.')}</div>
           <button className="btn ml-auto" onClick={close} aria-label={t('Close')} autoFocus>
             <X size={16} />
           </button>

@@ -1524,26 +1524,27 @@ test('metrics charts keep their width and scroll sideways; the right panel can b
   await page.getByTestId('right-resize').focus();
   for (let i = 0; i < 40; i++) await page.keyboard.press('ArrowLeft');
   expect(Math.round((await panel.boundingBox())!.width)).toBe(864);
-  // a double click goes back to the default
-  await page.getByTestId('right-resize').dblclick();
-  expect(Math.round((await panel.boundingBox())!.width)).toBe(340);
-  // a narrow window: the panel shrinks to 60% of it (at least 280 px), and grows back with the window
+  // a narrow window (about the narrowest with this layout: 940 px and under is the phone layout):
+  // the panel shrinks to 60% of it, and grows back with the window
   const vp = page.viewportSize()!;
-  await page.setViewportSize({ width: 500, height: vp.height });
-  await expect.poll(async () => Math.round((await panel.boundingBox())!.width)).toBe(300);
-  // widening there, already at the window's limit, keeps the wider stored width (340, not 300 + 16)
+  const kept = await page.evaluate(() => localStorage.getItem('loadsketch-right-width'));
+  expect(Number(kept)).toBeGreaterThanOrEqual(864);
+  await page.setViewportSize({ width: 950, height: vp.height });
+  await expect.poll(async () => Math.round((await panel.boundingBox())!.width)).toBe(570);
+  // widening there, already at the window's limit, keeps the wider stored width (not 570 + 16)
   await page.getByTestId('right-resize').focus();
   await page.keyboard.press('ArrowLeft');
-  expect(await page.evaluate(() => localStorage.getItem('loadsketch-right-width'))).toBe('340');
+  expect(await page.evaluate(() => localStorage.getItem('loadsketch-right-width'))).toBe(kept);
   // so does a drag to the left there
   const hn = (await page.getByTestId('right-resize').boundingBox())!;
   await page.mouse.move(hn.x + hn.width / 2, hn.y + hn.height / 2);
   await page.mouse.down();
   await page.mouse.move(hn.x + hn.width / 2 - 16, hn.y + hn.height / 2, { steps: 4 });
   await page.mouse.up();
-  expect(await page.evaluate(() => localStorage.getItem('loadsketch-right-width'))).toBe('340');
-  // a double click there keeps the default asked for, not the narrow window's 300 px
+  expect(await page.evaluate(() => localStorage.getItem('loadsketch-right-width'))).toBe(kept);
+  // a double click goes back to the default, there too
   await page.getByTestId('right-resize').dblclick();
+  expect(Math.round((await panel.boundingBox())!.width)).toBe(340);
   expect(await page.evaluate(() => localStorage.getItem('loadsketch-right-width'))).toBe('340');
   await page.setViewportSize(vp);
   await expect.poll(async () => Math.round((await panel.boundingBox())!.width)).toBe(340);
@@ -1950,6 +1951,15 @@ test('intro site: it opens the simulator, and its live panels are the simulator 
   // the page does not scroll sideways on a phone
   await page.setViewportSize({ width: 390, height: 800 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  // and the bar's buttons are all on it, in the language with the longest labels too
+  for (const [lang, width] of [['zh-TW', 390], ['en', 390], ['en', 320]] as const) {
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto(`/?lang=${lang}&theme=light`);
+    const open = (await page.getByTestId('site-open').boundingBox())!;
+    expect(open.x + open.width, `${lang} ${width}`).toBeLessThanOrEqual(width);
+  }
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.goto('/?lang=zh-TW&theme=light');
   // the footer can be broken and fixed; its availability drops while it is down
   const footer = page.getByTestId('site-footer');
   await expect(footer).toContainText('頁尾運作正常');
@@ -2065,6 +2075,46 @@ test.describe('phone layout', () => {
     await expect(drawer).not.toHaveAttribute('data-open');
     // the desktop layout's saved panels are not changed
     expect(await page.evaluate(() => JSON.stringify((window as unknown as { __loadsketch: { getState(): { panels: unknown } } }).__loadsketch.getState().panels))).toBe(before);
+  });
+
+  test('nothing leaves the screen: the page does not scroll, menus stay inside, a dialog title is one line', async ({ page }) => {
+    await page.goto('/app/?example=three-tier&lang=en');
+    await expect(page.locator('[data-node]')).toHaveCount(5);
+    // the closed drawer waits under the bottom edge: it must not make the page taller than the screen
+    expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBe(844);
+    // the file menu opens from a button in the middle of the bar: all of it is on the screen
+    await page.getByTestId('file-menu').tap();
+    const menu = (await page.getByRole('menu').boundingBox())!;
+    expect(menu.x).toBeGreaterThanOrEqual(0);
+    expect(menu.x + menu.width).toBeLessThanOrEqual(390);
+    await page.keyboard.press('Escape');
+    // the practice dialog: the title on one line, the line that explains it under it
+    await page.getByTestId('open-practice').tap();
+    const title = (await page.getByTestId('practice').getByText('Practice', { exact: true }).boundingBox())!;
+    expect(title.height).toBeLessThan(30);
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('practice')).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.scrollTop)).toBe(0);
+    // Find limit is on the first row, so the scenario's name has the second
+    const run = (await page.getByTestId('run').boundingBox())!;
+    const limit = (await page.getByTestId('find-limit-open').boundingBox())!;
+    expect(Math.abs(limit.y + limit.height / 2 - (run.y + run.height / 2))).toBeLessThan(4);
+  });
+
+  test('a tapped component stays in view above its settings drawer', async ({ page }) => {
+    await page.goto('/app/?example=three-tier&lang=en');
+    await expect(page.locator('[data-node]')).toHaveCount(5);
+    const drawer = page.getByTestId('phone-drawer');
+    await page.locator('[data-node="lb"]').tap();
+    await expect(drawer).toHaveAttribute('data-open');
+    await page.waitForTimeout(700); // the drawer and the canvas have stopped moving
+    const card = (await page.locator('[data-node="lb"]').boundingBox())!;
+    const runCard = (await page.locator('.sd-runcard').boundingBox())!;
+    const bar = (await page.locator('header').boundingBox())!;
+    expect(card.y).toBeGreaterThanOrEqual(bar.y + bar.height);
+    expect(card.y + card.height).toBeLessThanOrEqual(runCard.y);
+    expect(card.x).toBeGreaterThanOrEqual(0);
+    expect(card.x + card.width).toBeLessThanOrEqual(390);
   });
 
   test('intro site: on a phone the live frames show the phone layout', async ({ page }) => {
@@ -2433,6 +2483,33 @@ test.describe('compare runs less (M14)', () => {
     await page.waitForTimeout(300);
     expect((await counts(page)).workers).toBe(0);
   });
+});
+
+// Under about 940 px the wide layout's bars are cut off and the canvas is a strip: these get the phone layout too.
+for (const [name, viewport] of [['a small tablet', { width: 700, height: 900 }], ['a phone on its side', { width: 844, height: 390 }]] as const) {
+  test(`${name} gets the phone layout, with every control on the screen`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await page.goto('/app/?example=three-tier&lang=en');
+    await expect(page.locator('[data-node]')).toHaveCount(5);
+    await expect(page.getByTestId('phone-tab-palette')).toBeVisible();
+    await expect(page.getByTestId('right-panel')).toHaveCount(0);
+    for (const id of ['more-menu', 'run', 'find-limit-open', 'phone-tab-metrics']) {
+      const b = (await page.getByTestId(id).boundingBox())!;
+      expect(b.x + b.width, id).toBeLessThanOrEqual(viewport.width);
+      expect(b.y + b.height, id).toBeLessThanOrEqual(viewport.height);
+    }
+    expect((await page.locator('.react-flow').boundingBox())!.width).toBe(viewport.width);
+  });
+}
+
+test('the narrowest wide layout (941 px): the top bar and the run bar fit', async ({ page }) => {
+  await page.setViewportSize({ width: 941, height: 800 });
+  await page.goto('/app/?example=three-tier&lang=en');
+  await expect(page.getByTestId('right-panel')).toBeVisible();
+  for (const id of ['more-menu', 'find-limit-open']) {
+    const b = (await page.getByTestId(id).boundingBox())!;
+    expect(b.x + b.width, id).toBeLessThanOrEqual(941);
+  }
 });
 
 test.describe('compare on a phone', () => {
