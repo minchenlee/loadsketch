@@ -1485,6 +1485,28 @@ test('course: lesson panel top bar never overflows around 721px in English or Ch
   expect(errors).toEqual([]);
 });
 
+test('course: the top bar links to the GitHub repo on the contents page and in a lesson, on a laptop and a phone', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    for (const [lang, title] of [['en', 'View the source on GitHub'], ['zh-TW', '在 GitHub 上看原始碼']] as const) {
+      for (const path of [`/learn/?lang=${lang}`, `/learn/?lang=${lang}&lesson=2.1`]) {
+        await page.goto(path);
+        const link = page.getByTestId('course-github');
+        await expect(link, `${width}px ${path}`).toBeVisible();
+        await expect(link).toHaveAttribute('href', 'https://github.com/minchenlee/loadsketch');
+        await expect(link).toHaveAttribute('target', '_blank');
+        await expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+        await expect(link).toHaveAttribute('aria-label', 'GitHub');
+        await expect(link).toHaveAttribute('title', title);
+        await noSideways(page);
+      }
+    }
+  }
+  expect(errors).toEqual([]);
+});
+
 test('course: lesson panel collapses and expands cleanly at phone width without sideways scroll', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));

@@ -11,6 +11,8 @@ import { ArrowLeft, ArrowRight, BookOpen, ChartLine, SkipForward, Calculator, Ch
 import '../app/index.css';
 import './course.css';
 import { LangMenu } from '../app/components/LangMenu.tsx';
+import { GithubMark } from '../app/components/GithubMark.tsx';
+import { REPO } from '../repo.ts';
 import logoBlack from '../app/assets/logo-black.svg';
 import logoWhite from '../app/assets/logo-white.svg';
 import { getLocaleInfo, pickLang, setLang, t, tx, type Lang } from '../i18n/index.ts';
@@ -173,6 +175,9 @@ function Bar({ lang, theme, onLang, onTheme, onHome, onGlossary, charts, panel }
       <button className="btn shrink-0" onClick={onTheme} aria-label={t('Dark / light')} title={t('Dark / light')} data-testid="course-theme">
         {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
       </button>
+      <a className="btn shrink-0" href={REPO} target="_blank" rel="noopener noreferrer" aria-label="GitHub" title={t('View the source on GitHub')} data-testid="course-github">
+        <GithubMark size={16} />
+      </a>
       <a className="btn btn-primary course-wide shrink-0" href={APP}>
         {t('Open the simulator')}
       </a>
