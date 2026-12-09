@@ -242,4 +242,46 @@ describe('llms.txt', () => {
     }
     for (const p of Object.values(LLMS_LINKS)) expect(links, p).toContain(`${SITE}${p}`);
   });
+
+  it('the limits the guide states are the limits the format checks (audit 2026-12-09: they were written by hand)', () => {
+    const g = aiGuide();
+    /** The number the guide gives after `before`. */
+    const num = (before: string) => {
+      const at = g.indexOf(before);
+      const m = at < 0 ? null : /^\d+/.exec(g.slice(at + before.length));
+      if (!m) throw new Error(`the guide no longer says "${before}<n>"`);
+      return Number(m[0]);
+    };
+    const base = structuredClone(GUIDE_EXAMPLE);
+    const node0 = base.nodes[0];
+    const edge0 = base.edges[0];
+    const design = (patch: Record<string, unknown>) => ({ ...base, ...patch });
+    const many = <T extends object>(one: T, n: number) => Array.from({ length: n }, (_, i) => ({ ...one, id: `x${i}` }));
+    // Each check: the design at the guide's limit parses, one more does not.
+    const checks: [string, number, (n: number) => unknown][] = [
+      ['id: at most ', num('starting with a letter or digit, at most '), (n) => design({ notes: [{ id: 'a'.repeat(n), text: 'x', pos: [0, 0] }] })],
+      ['name: 1–', num('`name` (required) — 1–'), (n) => design({ name: 'a'.repeat(n) })],
+      ['description: up to ', num('what the design is, up to '), (n) => design({ description: 'a'.repeat(n) })],
+      ['nodes: up to ', num('the components, up to '), (n) => design({ nodes: many(node0, n), edges: [] })],
+      ['edges: up to ', num('the calls, up to '), (n) => design({ edges: many(edge0, n) })],
+      ['label: up to ', num('the name shown on the canvas, up to '), (n) => design({ nodes: [{ ...node0, label: 'a'.repeat(n) }, ...base.nodes.slice(1)] })],
+    ];
+    for (const [what, n, make] of checks) {
+      expect(DesignSchema.safeParse(make(n)).success, `${what}${n} should pass`).toBe(true);
+      expect(DesignSchema.safeParse(make(n + 1)).success, `${what}${n + 1} should fail: change the guide in src/schema/aiGuide.ts`).toBe(false);
+    }
+    // The lower bound of the name, read from the same sentence.
+    const nameMin = Number(/`name` \(required\) — (\d+)–/.exec(g)?.[1]);
+    expect(DesignSchema.safeParse(design({ name: 'a'.repeat(nameMin) })).success, `name: ${nameMin} characters should pass`).toBe(true);
+    if (nameMin > 0) expect(DesignSchema.safeParse(design({ name: 'a'.repeat(nameMin - 1) })).success, `name: ${nameMin - 1} characters should fail`).toBe(false);
+    // The cv range of every time parameter. (The guide's "mean up to" is the editor's limit; the format does not check it.)
+    const cv = /"cv": (\d+)–(\d+)\}/.exec(g);
+    expect(cv, 'the guide no longer gives the cv range').not.toBeNull();
+    const [lo, hi] = [Number(cv![1]), Number(cv![2])];
+    const withCv = (v: number) => design({ nodes: [{ ...base.nodes.find((n) => n.kind === 'service')!, params: { serviceMs: { mean: 10, cv: v } } }], edges: [] });
+    expect(DesignSchema.safeParse(withCv(lo)).success, `cv ${lo} should pass`).toBe(true);
+    expect(DesignSchema.safeParse(withCv(hi)).success, `cv ${hi} should pass`).toBe(true);
+    expect(DesignSchema.safeParse(withCv(hi + 0.5)).success, `cv ${hi + 0.5} should fail`).toBe(false);
+    expect(DesignSchema.safeParse(withCv(lo - 0.5)).success, `cv ${lo - 0.5} should fail`).toBe(false);
+  });
 });
