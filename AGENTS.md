@@ -2,6 +2,12 @@
 
 給要改 loadsketch 的 agent 和人。先讀「規則」，再看你要做的事在哪一節。English summary at the end.
 
+## 共用規則（alfred-status，只給 Min 自己的 session）
+
+如果你是替 Min（minchenlee）在他的 Claude project 裡工作的 agent，開工前先讀他的私人 repo `minchenlee/alfred-status` 裡的 `AGENT-RULES-PROJECTS.md`：說「做完了」要附證據、審查最多 3 輪、要 Min 親口同意的硬停點、恢復檔、怎麼問 Min。這份文件的規則比較嚴格時照這份。這個 session 讀不到 alfred-status 時，跟 Min 說這個 project 還沒連 alfred-status，再照這份文件做事。
+
+其他人：那個 repo 是私人的，改這個 repo 不需要它。略過這一節，不要搜尋那個 repo，也不要申請存取。Everyone else: that repo is private and not needed here; skip this section and don't search for it or ask for access.
+
 `scripts/check-agents-md.ts` 會檢查這份文件：每個路徑都存在、每個「檔案＋名稱」都在那個檔案裡找得到、每個指令都能執行。改了程式碼裡的名稱，要一起改這裡。
 
 ## 結構
