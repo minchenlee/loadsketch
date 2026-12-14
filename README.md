@@ -1,8 +1,12 @@
 # loadsketch
 
-**Sketch a system. Send traffic. See what breaks first.**
+**Practice system design and on-call in your browser.**
 
-loadsketch is a system design simulator. Put components on a canvas, connect them, send traffic, and see what each design decision does: where requests queue, how latency grows, and what breaks first.
+loadsketch is a system design simulator for learning. Every request goes through every component, with queues, timeouts and retries, so you can see where a design queues, how latency grows and what breaks first. There are three ways in:
+
+- **[A course](https://loadsketch.mclee.dev/learn/)** of 34 short lessons, from "how a website works" to retry storms, split brain and a Stripe incident. Most lessons ask you to guess first, then run the design so you can check.
+- **On-call practice.** 8 incidents with a hidden fault. You see only the users' error rate and p99, spend points to open a component's metrics, name the component and the kind of fault, then fix the design.
+- **A sandbox** with 48 examples, 16 kinds of component, and an importer for Terraform plan JSON.
 
 **[Try it in your browser →](https://loadsketch.mclee.dev)** · [繁體中文](README.zh-TW.md) · [한국어](README.ko.md)
 
@@ -10,28 +14,37 @@ loadsketch is a system design simulator. Put components on a canvas, connect the
 
 ## What it does
 
-- **Discrete-event simulation.** Every request goes through every component, with queues, timeouts, retries, circuit breakers and failures. Queueing theory values (M/G/c) are shown next to the simulated results.
-- **Find limit.** Raises steady traffic step by step until the design stops meeting its SLO (`p99 <= 1000 ms`, error rate `<= 1%`), colouring each component on the canvas by busy share and marking what breaks first.
-- **"Why it happened".** After every run, the simulator tells the story of the run in time order: overload, retries that multiply the load, failures, recovery or a stuck system.
-- **16 kinds of component, and every parameter can be changed.** Load balancer, API server, cache, database, queue, CDN and more: instances, concurrency, timeouts, retries, circuit breakers, hit rates.
-- **Custom services and presets.** A service that is not in the catalog (search, a payment provider, email) is a custom service: you give its name, icon, service time, capacity, error rate, calls and price per instance. Save any component with its settings as a preset; your presets are in the palette, kept in this browser, and can be exported to a file.
-- **48 examples.** Retry storm, cache stampede, gray failure, split brain, a bad config push, poison messages in a FIFO queue, a region cutover, and more. Each one has a scenario and says what to look at.
-- **On-call practice (8 incidents).** A fault is hidden. You see only the users' error rate and p99, pay points to open a component's metrics, name the component and the kind of fault, then fix the design on the canvas.
-- **Design briefs (6).** Start from requirements and an almost empty canvas: you choose the components and their sizes, then a run shows if the design holds. The brief gives how fast each part is, so a smaller number is not an answer. A reference design is one click away.
+### Learn and practice
+
+- **Course (34 lessons).** Guess, run, read why. Lessons come with small challenges, like "make the system recover within 5 seconds without adding machines".
+- **On-call practice (8 incidents).** One bad instance, a slow database, GC pauses, a cache that goes down. The page says what users see; finding the cause is up to you.
+- **Design briefs (6).** Start from requirements and an almost empty canvas: you choose the components and their sizes, then a run shows if the design holds. A reference design is one click away.
 - **Constraint problems (3).** Meet error-rate and p99 targets inside a monthly budget and a complexity limit. Every run shows its cost at sample prices.
+
+### Simulate
+
+- **Discrete-event simulation.** Queues, timeouts, retries with backoff and retry budgets, circuit breakers and failures. Queueing theory values (M/G/c) are shown next to the simulated results.
+- **Find limit.** Raises steady traffic step by step until the design stops meeting its SLO (`p99 <= 1000 ms`, error rate `<= 1%`), and marks what breaks first.
+- **"Why it happened".** After every run, the simulator tells the story of the run in time order: overload, retries that multiply the load, failures, recovery or a stuck system.
+- **48 examples.** Retry storm, cache stampede, gray failure, split brain, a bad config push, poison messages and more, each with a scenario and what to look at. Four come in pairs, the problem and the same system with a fix (retry storm and retry budget, for one), and a pair opens side by side.
 - **Terraform import.** Turn Terraform plan JSON into a design (ECS, Lambda, RDS, Aurora, SQS, ElastiCache, CloudFront and more). The import checks capacity first, and each finding runs as a scenario.
-- **Versions and compare.** Every run keeps a version (the design, the scenario and a summary of the result) in this browser. Pick up to 4 versions to see them side by side: the metrics, and every setting that changed, from what to what. Paired examples open as a comparison with one click, and a share link can carry a comparison.
-- **Edit a design with an AI.** "Copy a prompt for an AI" copies a format guide and the current design; paste the answer back. The dialog says in plain words what does not fit the format, lists what changed, and replaces the canvas only after you confirm. The guide is also at [`/llms-full.txt`](https://loadsketch.mclee.dev/llms-full.txt); [`/llms.txt`](https://loadsketch.mclee.dev/llms.txt) is a short index of these pages. The site itself does not call any AI model.
-- **Designs are JSON files.** Designs and scenarios (`loadsketch/design@1`, `loadsketch/scenario@1`) have a JSON Schema in `schema/`. They are easy to read and write for people and AI agents.
-- **A CLI.** The engine does not use the browser, so the CLI and the UI run the same engine.
-- **Share links with no server.** The design and the scenario are compressed into the part of the URL after `#`, which is never sent to a server.
-- **English and Traditional Chinese**, light and dark. (Want to add another language? See [CONTRIBUTING.md](CONTRIBUTING.md#add-a-language)).
+
+### Also
+
+Custom services and presets, versions you can compare (up to 4), designs as JSON with a schema, a CLI that runs the same engine, share links with no server, an Agent Skill and `llms.txt` for AI agents. The app is in English and Traditional Chinese, light and dark; the top bar and the run panel also have machine-translated Spanish and Brazilian Portuguese. The CLI and the Agent Skill have their own sections below.
 
 The examples are simplified models. Some refer to public information about well-known services; they are not the real architecture of any company.
 
 ## Screenshots
 
-### Retry storm
+### Course
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="src/site/media/course-en-dark.webp">
+  <img alt="Lesson 3.1 (Retry storm) in the course: the lesson on the left, the simulator after the run on the right" src="src/site/media/course-en-light.webp">
+</picture>
+
+### A spike that ends, an outage that does not (retry storm)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshot-dark.png">
@@ -83,6 +96,11 @@ The examples are simplified models. Some refer to public information about well-
 ## Find the limit
 
 Click **Find limit** in the bottom bar to see how much steady traffic a design holds before breaking:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="src/site/media/limit-en-dark.webp">
+  <img alt="Find limit on the three-tier example: the design holds about 1280 requests per second, and the API server goes first" src="src/site/media/limit-en-light.webp">
+</picture>
 
 - **How it searches:** starts at `1 req/s` and doubles until the first failing step (plus one more step past it to check monotonicity), then bisects `4` times between the last passing rate and the first failing rate. Each step runs a warm-up (at least `30 s`, longer when autoscaled), measures at peak load (at least `120 s`), and stops new traffic to check draining (`120 s`). It keeps the current scenario's settings (read ratio, client timeout, seed) and strips scenario events (spikes, ramps, faults).
 - **What you see on the canvas:** as each step completes, cards are coloured by their average busy share while the load ran (excluding the drain period). When the search ends, the canvas highlights the component that saturated or failed first.

@@ -197,6 +197,8 @@ const SLIDES = [
   { id: 'constraints', title: tx('Design on a budget'), text: tx('Hit the error-rate and latency targets. Stay in budget. Spend less, score more.') },
   { id: 'terraform', title: tx('Import Terraform'), text: tx('Turn plan JSON into a design. Run any capacity finding in one click.') },
   { id: 'examples', title: tx('48 examples'), text: tx('Cache stampede. Split brain. A bad config push. Run them. Change them.') },
+  { id: 'course', title: tx('A course of 34 lessons'), text: tx('Guess first. Run it. Read why. From how a website works to retry storms.') },
+  { id: 'limit', title: tx('Find the limit'), text: tx('Raise the traffic step by step. See how much it holds and what goes first.') },
 ];
 
 function Carousel({ lang, theme }: { lang: Lang; theme: Theme }) {
