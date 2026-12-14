@@ -14,8 +14,30 @@ const OUT = join(import.meta.dirname, '..', 'src', 'site', 'media');
 
 const done = (p: Page) => p.waitForFunction(() => (window as unknown as { __loadsketch: { getState(): { status: string } } }).__loadsketch.getState().status === 'done', null, { timeout: 60_000 });
 
-/** How to bring the simulator to the screen each feature shows. */
-const SHOTS: Record<string, { query: string; steps: (p: Page) => Promise<void> }> = {
+/** How to bring the simulator to the screen each feature shows. `path` is the page (default /app/). */
+const SHOTS: Record<string, { query: string; path?: string; steps: (p: Page) => Promise<void> }> = {
+  course: {
+    path: '/learn/3-1-retry-storm/',
+    query: '',
+    steps: async (p) => {
+      await p.getByTestId('course-lesson').waitFor();
+      const f = p.frameLocator('[data-testid="course-frame"]');
+      await f.locator('[data-node]').first().waitFor({ timeout: 30_000 });
+      await f.getByTestId('run').click();
+      await f.getByRole('button', { name: /^(Skip to end|跳到結尾)$/ }).click();
+      const frame = p.frames().find((x) => x.url().includes('/app/'));
+      if (!frame) throw new Error('no simulator frame on the course page');
+      await frame.waitForFunction(() => (window as unknown as { __loadsketch: { getState(): { status: string } } }).__loadsketch.getState().status === 'done', null, { timeout: 60_000 });
+      await p.waitForTimeout(2500);
+    },
+  },
+  limit: {
+    query: 'example=three-tier&scenario=steady',
+    steps: async (p) => {
+      await p.getByTestId('find-limit-open').click();
+      await p.getByTestId('find-limit-result').waitFor({ timeout: 240_000 });
+    },
+  },
   oncall: {
     query: 'example=three-tier&scenario=steady',
     steps: async (p) => {
@@ -74,9 +96,11 @@ for (const [name, shot] of Object.entries(SHOTS)) {
   for (const lang of ['en', 'zh-TW']) {
     for (const theme of ['light', 'dark']) {
       const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1.5, reducedMotion: 'reduce' });
+      // the course page reads the theme from localStorage, not from the address
+      await ctx.addInitScript((th) => localStorage.setItem('loadsketch-theme', th), theme);
       const p = await ctx.newPage();
-      await p.goto(`${BASE}/app/?${shot.query}&lang=${lang}&theme=${theme}`);
-      await p.locator('[data-node]').first().waitFor();
+      await p.goto(`${BASE}${shot.path ?? '/app/'}?${shot.query}&lang=${lang}&theme=${theme}`);
+      if (!shot.path) await p.locator('[data-node]').first().waitFor();
       await shot.steps(p);
       await p.waitForTimeout(700);
       const file = join(OUT, `${name}-${lang === 'en' ? 'en' : 'zh'}-${theme}`);

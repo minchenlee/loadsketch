@@ -1926,9 +1926,9 @@ test('intro site: it opens the simulator, and its live panels are the simulator 
   await expect(live.getByTestId('file-menu')).toHaveCount(0);
   // the feature carousel: the next button shows the next screenshot, in the page's language and theme
   const carousel = page.getByTestId('site-carousel');
-  await expect(carousel.getByText('1 / 6')).toBeVisible();
+  await expect(carousel.getByText('1 / 8')).toBeVisible();
   await carousel.getByRole('button', { name: 'Next' }).click();
-  await expect(carousel.getByText('2 / 6')).toBeVisible();
+  await expect(carousel.getByText('2 / 8')).toBeVisible();
   await expect(carousel.getByRole('heading', { name: 'Design from requirements' })).toBeVisible();
   await expect(carousel.getByRole('img', { name: 'Design from requirements' })).toHaveAttribute('src', /brief-en-light/);
   // the current screenshot opens large, and Escape closes it
