@@ -1,8 +1,8 @@
 # loadsketch
 
-**Practice system design and on-call in your browser.**
+**Practice system design and on-call in your browser: a free, open-source system design simulator.**
 
-loadsketch is a system design simulator for learning. Every request goes through every component, with queues, timeouts and retries, so you can see where a design queues, how latency grows and what breaks first. There are three ways in:
+loadsketch is a system design simulator for learning: use it to prepare for system design interviews, to learn how distributed systems behave under load, or to practice SRE on-call. Every request goes through every component, with queues, timeouts and retries, so you can see where a design queues, how latency grows and what breaks first. There are three ways in:
 
 - **[A course](https://loadsketch.mclee.dev/learn/)** of 34 short lessons, from "how a website works" to retry storms, split brain and a Stripe incident. Most lessons ask you to guess first, then run the design so you can check.
 - **On-call practice.** 8 incidents with a hidden fault. You see only the users' error rate and p99, spend points to open a component's metrics, name the component and the kind of fault, then fix the design.
