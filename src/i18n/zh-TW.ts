@@ -2036,6 +2036,7 @@ export const ZH: Record<string, string> = {
   "Modern sites rely on other services to build each page. Any service your server calls is called a dependency—like a restaurant kitchen relying on a separate bakery for dessert.\n\nHere, a product page handles 1500 requests a second on 4 API servers (32 slots each). Every request reads product details from Postgres, then calls a recommendation service (normally 20 ms per call, with a 1-second timeout). Recommendations are only a nice extra—the page is still useful without them.": "現代網站通常要呼叫其他服務才能拼出完整頁面。你的伺服器呼叫的外部服務就叫做「依賴」——就像餐廳廚房靠對街麵包店供應甜點。\n\n這個商品頁每秒處理 1500 個請求，由 4 台 API 伺服器扛（每台 32 個槽）。每個請求先從 Postgres 讀商品資料，再呼叫推薦服務（平常每次 20 ms，逾時 1 秒）。推薦只是錦上添花——沒有它，商品頁照樣能看。",
   "More": "更多",
   "More DNS cache misses": "更多 DNS 快取未命中",
+  "More apps": "更多作品",
   "More database connections": "更多資料庫連線",
   "More machines hold the load but go over the budget; a retry budget on every hop goes over the points. First remove the retries that multiply the load, then raise each API Server's concurrency a little (cheaper than another instance).": "加機器能撐住，但超出預算；每一跳加重試預算又超出點數。先拿掉放大流量的重試，再把每台 API Server 的同時處理數調大一點（比加一台便宜）。",
   "More message groups": "增加訊息群組數",
