@@ -1,181 +1,181 @@
 # Design system
 
-這份文件說明 loadsketch 介面的外觀和動態規則。改 UI 之前先讀。樣式都在 `src/app/index.css`；這裡寫的是「什麼時候用哪一個」。
+This file sets the look and motion rules of the loadsketch UI. Read it before you change the UI. All styles are in `src/app/index.css`; this file says "when to use which one".
 
-## 1. 原則
+## 1. Principles
 
-1. **資料最優先。** 數字、進度條、圖表、請求的點是模擬結果。任何裝飾都不能讓它們變難讀，也不能讓人誤讀它們的變化。
-2. **玻璃只給浮在別的內容上面的東西。** 後面沒有東西的面，玻璃看不出來，只會降低對比。
-3. **彈性只給「出現、消失、被按下、被拿起」的瞬間。** 版面大小的變化不回彈。資料的變化不加動畫。
-4. **顏色有意義。** 類別色表示元件種類。綠、橘、紅表示狀態。藍表示選取和主要動作。裝飾不能搶這些顏色。
-5. **深色和淺色都要看。** 每個改動都要在兩個主題截圖檢查。
-6. **尊重「減少動態效果」。** `prefers-reduced-motion: reduce` 時，所有動畫和彈性都關閉。
+1. **Data comes first.** Numbers, progress bars, charts and request dots are simulation results. No decoration may make them harder to read or make their changes easy to misread.
+2. **Glass only for things that float over other content.** On a surface with nothing behind it, glass can't be seen and only lowers contrast.
+3. **Spring motion only for the moment something appears, disappears, is pressed or is picked up.** Layout size changes don't bounce. Data changes get no animation.
+4. **Color has meaning.** Category colors mean component kinds. Green, orange and red mean status. Blue means selection and the main action. Decoration must not compete with these colors.
+5. **Check both dark and light.** Every change gets a screenshot check in both themes.
+6. **Respect "reduce motion".** Under `prefers-reduced-motion: reduce`, every animation and spring is off.
 
-## 2. Token
+## 2. Tokens
 
-Token 定義在 `src/app/index.css` 的 `:root` 和 `:root.dark`。顏色值跟隨 kumo design system（對照表在該檔開頭的註解）。不要在元件裡寫死顏色。
+Tokens are defined in `:root` and `:root.dark` in `src/app/index.css`. The color values follow the kumo design system (the mapping is in the comment at the top of that file). Don't hard-code colors in components.
 
-| Token | 用途 |
+| Token | Use |
 |---|---|
-| `--bg` | 畫布和頁面底色 |
-| `--chrome` | 固定面板（頂端列、左右面板、執行列）的底色 |
-| `--panel`、`--panel-2` | 卡片底色、hover 底色 |
-| `--line`、`--line-strong` | 分隔線、邊框 |
-| `--ink`、`--ink-2`、`--ink-3` | 文字：主要、次要、輔助 |
-| `--accent` | 選取、主要按鈕、focus |
-| `--ok`、`--warn`、`--bad` | 狀態。只用在狀態 |
-| `--cat-traffic` … `--cat-messaging` | 元件類別色。只用在元件的 icon、卡片和連接點 |
-| `--edge` | 連線和箭頭 |
-| `--glass-bg` | 玻璃的底色（半透明的 `--panel`） |
-| `--glass-blur` | 玻璃的模糊（`backdrop-filter` 的值） |
-| `--dim` | 對話框後面的遮罩顏色 |
-| `--spring` | 會稍微超過終點再回來的曲線。**只能用在 `transform`** |
-| `--dur` | 顏色、邊框這類小變化的時間（100 ms） |
+| `--bg` | Canvas and page background |
+| `--chrome` | Background of fixed panels (top bar, left and right panels, run bar) |
+| `--panel`, `--panel-2` | Card background, hover background |
+| `--line`, `--line-strong` | Dividers, borders |
+| `--ink`, `--ink-2`, `--ink-3` | Text: primary, secondary, supporting |
+| `--accent` | Selection, the primary button, focus |
+| `--ok`, `--warn`, `--bad` | Status. Only for status |
+| `--cat-traffic` … `--cat-messaging` | Component category colors. Only for a component's icon, card and handles |
+| `--edge` | Edges and arrows |
+| `--glass-bg` | Glass background (a translucent `--panel`) |
+| `--glass-blur` | Glass blur (the `backdrop-filter` value) |
+| `--dim` | The mask color behind dialogs |
+| `--spring` | A curve that overshoots the end a little and comes back. **Only on `transform`** |
+| `--dur` | The time for small changes such as color and border (100 ms) |
 
-## 3. 玻璃
+## 3. Glass
 
-### 可以用玻璃的地方
+### Where glass is allowed
 
-| 東西 | class | 說明 |
+| Thing | class | Notes |
 |---|---|---|
-| 畫布上的元件卡片 | `.sd-node` | 見第 5 節 |
-| 連線上的標籤 | `.sd-edge-label` | |
-| 浮在畫布上的卡片（題目、值班） | `.card.sd-float` | 從右上角彈出。標題和動作按鈕在同一行；內容在下面。上下左右的內距一致 |
-| 浮在畫布上的其他卡片和按鈕（設計檢查；快取接資料庫時的 read-through 提示：桌面版在畫布下方，手機版在畫布上方，避開執行卡片和抽屜） | `.card.sd-over`、`.btn.sd-over` | 從左上角彈出 |
-| 畫布的縮放按鈕 | `.react-flow__controls` | |
-| 下拉選單和動作選單 | `.sd-menu` | |
-| 圖表的 hover 提示框 | `.sd-tip` | |
-| 對話框 | `.sd-backdrop` 包 `.sd-dialog` | 遮罩模糊後面的 app；對話框是厚玻璃 |
+| Component cards on the canvas | `.sd-node` | See section 5 |
+| Labels on edges | `.sd-edge-label` | |
+| Cards floating over the canvas (problems, on-call) | `.card.sd-float` | Pops out of the top right corner. The title and action buttons share one row; the content is below. Equal padding on all sides |
+| Other cards and buttons floating over the canvas (the design check; the read-through hint when a cache connects to a database: below the canvas on desktop, above it on phones, clear of the run card and the drawer) | `.card.sd-over`, `.btn.sd-over` | Pops out of the top left corner |
+| The canvas zoom buttons | `.react-flow__controls` | |
+| Dropdowns and action menus | `.sd-menu` | |
+| Chart hover tooltips | `.sd-tip` | |
+| Dialogs | `.sd-backdrop` around `.sd-dialog` | The mask blurs the app behind it; the dialog is thick glass |
 
-新的浮層用 `--glass-bg` 加 `--glass-blur`。不要自己寫新的透明度和模糊值。
+A new overlay uses `--glass-bg` with `--glass-blur`. Don't write new opacity or blur values of your own.
 
-### 不能用玻璃的地方
+### Where glass is not allowed
 
-- 頂端列、左右面板（包含找上限的面板）、執行列、指標面板的底色。它們後面沒有東西。
-- 右邊面板的內容和表單欄位。這裡要讀很多字、要輸入。
-- 圖表卡片（包含放大的圖表）。它是資料。
-- 對話框裡面的卡片。對話框已經是玻璃，裡面的卡片用實色，文字才清楚。
+- The background of the top bar, the left and right panels (including the find limit panel), the run bar and the metrics panel. Nothing is behind them.
+- The right panel's content and form fields. These are for reading a lot of text and typing.
+- Chart cards (including an enlarged chart). They are data.
+- Cards inside a dialog. The dialog is already glass; the cards inside use a solid color so the text stays clear.
 
-## 4. 動態
+## 4. Motion
 
-### 規則
+### Rules
 
-1. **彈性（`--spring`）只用在 `transform`。** 用在寬、高、位置會讓旁邊的東西一起晃。
-2. **版面變化用減速曲線，不回彈。** 例：面板開關。
-3. **按下去要快，放開才彈。** 按下 0.07 秒，放開 0.3 秒。
-4. **資料不加彈性。** 圖表的線、卡片上的數字和進度條、請求的點，照模擬的時間更新。
-5. **跟著滑鼠移動的東西不加彈性。** 例：圖表的提示框。
-6. **裝飾性的動畫不能長得像資料。** 畫布上移動的點只能是真的請求。不加裝飾用的光點。
-7. **每個新動畫都要加進 `prefers-reduced-motion` 的關閉清單**（`src/app/index.css` 最後一段），JS 的動畫用 `src/app/motion.ts` 的 `reducedMotion()` 檢查。
+1. **Spring (`--spring`) only on `transform`.** On width, height or position it makes the things next to it shake too.
+2. **Layout changes use an ease-out curve with no bounce.** Example: a panel opening and closing.
+3. **Fast on press, spring on release.** Press 0.07 s, release 0.3 s.
+4. **No spring on data.** Chart lines, the numbers and progress bars on cards, and request dots update on the simulation's clock.
+5. **No spring on things that follow the mouse.** Example: the chart tooltip.
+6. **Decorative motion must not look like data.** The only dots moving on the canvas are real requests. No decorative sparkles.
+7. **Every new animation goes into the `prefers-reduced-motion` off list** (the last block of `src/app/index.css`); JS animations check `reducedMotion()` in `src/app/motion.ts`.
 
-### 現有的動態
+### Existing motion
 
-| 時機 | 做法 | 在哪裡 |
+| When | How | Where |
 |---|---|---|
-| 按鈕被按下 | 縮到 0.955，放開彈回 | `.btn:active` |
-| 開關切換 | 圓點用 `--spring` 移動 | `.sd-switch` |
-| 選單打開 | 從按鈕的角落放大出來（`sd-pop`） | `.sd-menu` |
-| 對話框打開、關閉 | 彈入；關閉時縮回 0.14 秒再移除 | `.sd-dialog`，`src/app/modal.ts` 的 `useExit()` |
-| 浮動卡片出現 | 彈入（`sd-pop`） | `.sd-float`、`.sd-over` |
-| 面板開關 | 滑動 0.3 秒，不回彈 | `src/app/components/Slide.tsx` 的 `Slide` |
-| 左邊元件清單 | hover 時 icon 輕跳；按住時整項放大 | `.sd-pal` |
-| 設計載入 | 線從流量來源一層一層畫出來，卡片跟著出現 | `src/app/motion.ts` 的 `planEntrance()` |
-| 新增卡片或連線 | 卡片彈入；線畫出來 | `src/app/motion.ts` 的 `markNew()` |
-| 拖曳卡片 | 卡片從抓住的點傾斜，放開彈回；線跟著連接點 | `src/app/components/Canvas.tsx`，`src/app/motion.ts` 的 `useTilt` |
-| 換範例 | 兩邊都有的卡片飛到新位置；鏡頭對齊新設計 | `src/app/components/Canvas.tsx`，`src/app/motion.ts` 的 `springAt()` |
-| 圖表放大 | 卡片變形成對話框（view transition） | `src/app/components/Chart.tsx` |
+| A button is pressed | Shrinks to 0.955, springs back on release | `.btn:active` |
+| A switch toggles | The knob moves with `--spring` | `.sd-switch` |
+| A menu opens | Grows out of the button's corner (`sd-pop`) | `.sd-menu` |
+| A dialog opens and closes | Springs in; on close it shrinks back for 0.14 s, then is removed | `.sd-dialog`, `useExit()` in `src/app/modal.ts` |
+| A floating card appears | Springs in (`sd-pop`) | `.sd-float`, `.sd-over` |
+| A panel opens and closes | Slides for 0.3 s, no bounce | `Slide` in `src/app/components/Slide.tsx` |
+| The left component list | The icon hops a little on hover; the whole item grows while held | `.sd-pal` |
+| A design loads | Edges draw out layer by layer from the traffic source, and cards appear with them | `planEntrance()` in `src/app/motion.ts` |
+| A card or edge is added | The card springs in; the edge draws out | `markNew()` in `src/app/motion.ts` |
+| A card is dragged | The card tilts from the point it was grabbed and springs back on release; edges follow the handles | `src/app/components/Canvas.tsx`, `useTilt` in `src/app/motion.ts` |
+| Switching examples | Cards in both designs fly to their new places; the camera fits the new design | `src/app/components/Canvas.tsx`, `springAt()` in `src/app/motion.ts` |
+| A chart is enlarged | The card morphs into a dialog (view transition) | `src/app/components/Chart.tsx` |
 
-## 5. 畫布
+## 5. Canvas
 
-### 元件卡片（`.sd-node`）
+### Component cards (`.sd-node`)
 
-- 卡片是玻璃。它的顏色只來自自己的類別色（`--cat`，由 `src/app/components/ComponentNode.tsx` 設在卡片上）。畫布背景保持素色，不加背景光。
-- 類別色出現在五個地方，強度固定：
+- Cards are glass. Their only color comes from their own category color (`--cat`, set on the card by `src/app/components/ComponentNode.tsx`). The canvas background stays plain, with no background glow.
+- The category color appears in five places, at fixed strengths:
 
-| 位置 | 淺色主題 | 深色主題 |
+| Place | Light theme | Dark theme |
 |---|---|---|
-| 卡片外的光暈（`--glow`） | 3% | 4% |
-| 卡片內靠 icon 一側的淡色 | 5% | 5% |
-| icon 自己的光（`.sd-icon` 的陰影） | 28% | 28% |
-| 邊框混入的類別色 | 20% | 20% |
-| 卡片下方的彩色陰影 | 18% | 不用（用黑色陰影） |
+| The glow outside the card (`--glow`) | 3% | 4% |
+| The tint inside the card on the icon side | 5% | 5% |
+| The icon's own glow (the shadow of `.sd-icon`) | 28% | 28% |
+| The category color mixed into the border | 20% | 20% |
+| The colored shadow under the card | 18% | Not used (a black shadow instead) |
 
-- 光暈要淡。它不能和狀態色（綠、橘、紅）搶注意力。要調整時只改 `--glow`。
-- 卡片上的即時數字和進度條永遠保持完整的對比。不要讓卡片變淡或變模糊來做強調效果。
-- 選取中的卡片用 `--accent` 邊框。
+- The glow stays faint. It must not compete for attention with the status colors (green, orange, red). To adjust it, change only `--glow`.
+- The live numbers and progress bars on a card always keep full contrast. Don't fade or blur cards for emphasis.
+- A selected card has an `--accent` border.
 
-### 連接點
+### Handles
 
-- 連接點是類別色的圓環，中間一個點。
+- A handle is a ring in the category color with a dot in the middle.
 
-### 連線（`src/app/components/FlowEdge.tsx`）
+### Edges (`src/app/components/FlowEdge.tsx`)
 
-- 線是 S 形曲線。往回走的線從下方繞過去。
-- **線和箭頭是灰色（`--edge`）。不用漸層，不用類別色。** 選取中的線用 `--accent`。
-- 線上移動的點是請求：藍色是讀取，橘色是寫入。這是資料，不是裝飾。
-- 只走部分流量的線用虛線。
-- **線上的標籤不能被卡片蓋住。** 標籤的寬度不超過兩張卡片之間的距離；放不下時，各段換到下一行（每一段保持完整）。不要用提高 z-index 來解決：標籤會蓋住卡片上的數字。
+- An edge is an S-curve. An edge that goes backwards loops around underneath.
+- **Edges and arrows are grey (`--edge`). No gradients, no category colors.** A selected edge uses `--accent`.
+- The dots moving along an edge are requests: blue for reads, orange for writes. This is data, not decoration.
+- An edge that carries only part of the traffic is dashed.
+- **Edge labels must not be covered by cards.** A label is no wider than the gap between its two cards; when it doesn't fit, its parts wrap onto the next line (each part stays whole). Don't solve it with a higher z-index: the label would cover the numbers on the cards.
 
-### 不做的效果
+### Effects we don't use
 
-- 滑鼠移到卡片上時，不把其他卡片和線變淡（試過，已移除）。
-- 點卡片時鏡頭不推近。
+- Hovering a card does not fade the other cards and edges (tried, removed).
+- Clicking a card does not zoom the camera in.
 
-## 6. 頂端列（`src/app/components/TopBar.tsx`）
+## 6. Top bar (`src/app/components/TopBar.tsx`)
 
-頂端列只放每天會用的東西。順序和分組固定：
+The top bar holds only things used every day. The order and grouping are fixed:
 
 ```
-[logo] [設計名稱][▾ 檔案]  [復原 重做]        [範例][練習][課程] | [分享] [面板開關] [GitHub] [⋯ 更多]
+[logo] [design name][▾ File]  [Undo Redo]        [Examples][Practice][Course] | [Share] [panel toggles] [GitHub] [⋯ More]
 ```
 
-- **帶文字的按鈕最多 4 個**（範例、練習、課程、分享）。其他用 icon 或收進選單。「課程」是使用者要求加的（2026-11-18，連到 `/learn/`；寬度不到 1024px 只顯示圖示；手機在「更多」選單；embed 不顯示）；原本是 3 個，再加之前先改這條。
-- **對這份設計做的事**（新設計、開啟、匯入、存檔）放在設計名稱旁邊的檔案選單。
-- **設定一次就不常改的東西**（語言、深淺色）放在「更多」選單。
-- 新功能先問：它屬於檔案選單、更多選單，還是真的需要自己的按鈕？預設答案是選單。
-- 選單用 `src/app/components/Menu.tsx` 的 `Menu`。下拉選值用 `src/app/components/Select.tsx` 的 `Select`。
+- **At most 4 buttons with text** (Examples, Practice, Course, Share). Everything else is an icon or goes into a menu. "Course" was added at the user's request (2026-11-18, links to `/learn/`; icon only below 1024px wide; in the "More" menu on phones; hidden in embed); the limit used to be 3, so change this rule before adding another.
+- **Actions on this design** (new design, open, import, save) go in the File menu next to the design name.
+- **Things set once and rarely changed** (language, dark/light) go in the "More" menu.
+- For a new feature, ask first: does it belong in the File menu, the More menu, or does it really need its own button? The default answer is a menu.
+- Menus use `Menu` from `src/app/components/Menu.tsx`. Dropdown pickers use `Select` from `src/app/components/Select.tsx`.
 
-## 7. 元件一覽
+## 7. Components at a glance
 
-| 需要 | 用這個 |
+| Need | Use |
 |---|---|
-| 按鈕 | `.btn`；主要動作加 `.btn-primary`；開著的狀態加 `.btn-on` |
-| 一組互斥或相關的小按鈕 | `.seg` 包 `.btn` |
-| 輸入框 | `.field` |
-| 下拉選值 | `src/app/components/Select.tsx` 的 `Select`（不用原生 `<select>`） |
-| 數字輸入 | `src/app/components/Select.tsx` 的 `NumberField` |
-| 動作選單 | `src/app/components/Menu.tsx` 的 `Menu` |
-| 開關 | `.sd-switch` |
-| 卡片 | `.card` |
-| 狀態標籤 | `.sd-pill` |
-| 對話框 | `.sd-backdrop` + `.sd-dialog`，加 `src/app/modal.ts` 的 `useModal()` 和 `useExit()` |
-| 可以開關的面板 | `src/app/components/Slide.tsx` 的 `Slide` |
-| 用畫布時要一起看的面板（例：找上限） | 不用對話框：放在畫布旁邊的 `Slide`，用 `--chrome`；畫布太窄時，它開著的時候右側面板先收起來 |
+| Button | `.btn`; add `.btn-primary` for the main action; add `.btn-on` for the on state |
+| A group of exclusive or related small buttons | `.seg` around `.btn` |
+| Text input | `.field` |
+| Dropdown picker | `Select` from `src/app/components/Select.tsx` (not the native `<select>`) |
+| Number input | `NumberField` from `src/app/components/Select.tsx` |
+| Action menu | `Menu` from `src/app/components/Menu.tsx` |
+| Switch | `.sd-switch` |
+| Card | `.card` |
+| Status label | `.sd-pill` |
+| Dialog | `.sd-backdrop` + `.sd-dialog`, with `useModal()` and `useExit()` from `src/app/modal.ts` |
+| A panel that opens and closes | `Slide` from `src/app/components/Slide.tsx` |
+| A panel to watch while using the canvas (example: find limit) | Not a dialog: a `Slide` beside the canvas, using `--chrome`; when the canvas is too narrow, the right panel closes while it is open |
 
-## 8. 手機版（寬度 940px 以下）
+## 8. Phone layout (940px wide and below)
 
-`src/app/phone.ts` 的 `usePhone()` 決定用哪個版面；`src/app/App.tsx` 的 `Shell` 有手機的分支。寬版面的頂端列和執行列要大約 940px 才放得下，所以 940px 以下（`PHONE_MAX`：手機、小平板）和橫放的手機（寬 960px 以下且高 480px 以下）都用手機版面。嵌入的框架（`?embed=1`）維持 480px，由外面的頁面決定。手機版面自己的樣式跟著 `.sd-phone` class，不另外寫寬度；只有對話框的窄版樣式用 `@media (max-width: 480px)`。
+`usePhone()` in `src/app/phone.ts` decides which layout to use; `Shell` in `src/app/App.tsx` has the phone branch. The wide layout's top bar and run bar need about 940px, so below 940px (`PHONE_MAX`: phones, small tablets) and phones on their side (960px wide or less and 480px tall or less) use the phone layout. An embedded frame (`?embed=1`) stays at 480px and is decided by the outer page. The phone layout's own styles hang off the `.sd-phone` class with no width of their own; only the narrow dialog styles use `@media (max-width: 480px)`.
 
-- **畫布佔滿畫面。** 三個面板（元件、設定、圖表）還是同一個元件，放進 `src/app/components/Phone.tsx` 的 `PhoneDrawer`（從下面滑上來的抽屜，是浮層，所以用玻璃）。底部的 `PhoneTabs` 開關抽屜；狀態是 store 的 `drawer`。
-- **抽屜從下面滑上來，慢慢停住**（`--sheet` 曲線，不用彈性：過衝會在抽屜下面露出縫）。上方的執行卡片用同一條曲線一起動。換分頁時內容淡入。拖抽屜上緣向下會收起來。
-- **第一個畫面不縮到看不清楚。** 設計太寬時，畫布維持 0.65 倍，從最左邊的元件（流量的起點）開始，其他的用滑的；`?focus=<元件 id>` 改成對準那個元件。「符合畫面」按鈕還是顯示整個設計。（`Canvas.tsx` 的 `firstView`）
-- **點元件或連線會打開設定抽屜。** 被抽屜蓋住的元件會移到抽屜上方還看得到的地方，縮放不變（`Canvas.tsx` 的 `useClearOfDrawer()`）。從元件抽屜選一個元件後，抽屜自己關掉。
-- **頁面本身不捲動。** 收起來的抽屜等在畫面下緣外面，所以 `main` 是 `overflow-hidden`。選單（`Menu.tsx`）超出視窗時會移回視窗裡。
-- **列上放不下的東西加 `sd-desk`**，手機版會藏起來。藏起來的功能要在別處找得到：頂端列的分享、復原、重做在「更多」選單；執行列的讀取比例、時長、事件在設定抽屜的「情境」分頁。
-- **找上限在手機上只留圖示按鈕**（執行列），面板在抽屜裡打開。抽屜顯示什麼只看 store：`limitOpen` 時是找上限的面板，否則是分頁的抽屜（`src/app/phone.ts` 的 `sheetOf()`）。面板只在顯示時掛著，關掉抽屜或按別的分頁（`closeSheet()`、`pickTab()`）就結束搜尋；寬的畫面開著的面板，視窗變窄時直接出現在抽屜裡。
-- **執行列是浮在畫布下緣的玻璃卡片**（`.sd-runcard`）。找上限的按鈕在第一列的最後（執行中不顯示），第二列留給情境名稱。練習題的卡片不蓋到它，放不下時自己捲動。抽屜打開時，卡片移到抽屜上方，只留播放控制那一列；情境在設定抽屜的「情境」分頁改。
-- **對話框**在手機上幾乎佔滿畫面；多欄的內容改成一欄（範例視窗的分類變成一列可以滑的按鈕）；標題列的說明文字換到標題下面一行（`.sd-dialog-head`、`.sd-dialog-sub`）。
-- 嵌入模式（`?embed=1`）不用手機版面。
+- **The canvas fills the screen.** The three panels (components, settings, charts) are still the same components, placed in `PhoneDrawer` in `src/app/components/Phone.tsx` (a drawer that slides up from the bottom; it is an overlay, so it uses glass). `PhoneTabs` at the bottom open and close the drawer; the state is the store's `drawer`.
+- **The drawer slides up from the bottom and eases to a stop** (the `--sheet` curve, no spring: an overshoot would show a gap under the drawer). The run card above moves with it on the same curve. Content fades in when the tab changes. Dragging the drawer's top edge down closes it.
+- **The first view does not shrink until it can't be read.** When a design is too wide, the canvas stays at 0.65× and starts from the leftmost component (where traffic starts); the rest is reached by panning. `?focus=<component id>` centers that component instead. The "fit view" button still shows the whole design. (`firstView` in `Canvas.tsx`)
+- **Tapping a component or edge opens the settings drawer.** A component the drawer would cover moves to the part still visible above the drawer, at the same zoom (`useClearOfDrawer()` in `Canvas.tsx`). Picking a component from the components drawer closes the drawer.
+- **The page itself does not scroll.** The closed drawer waits below the bottom edge of the screen, so `main` is `overflow-hidden`. A menu (`Menu.tsx`) that goes past the window moves back inside it.
+- **Things that don't fit on a bar get `sd-desk`**, which the phone layout hides. Hidden features must be reachable elsewhere: the top bar's Share, Undo and Redo are in the "More" menu; the run bar's read ratio, duration and events are in the settings drawer's "Scenario" tab.
+- **On phones, find limit keeps only its icon button** (in the run bar), and the panel opens in the drawer. What the drawer shows depends only on the store: the find limit panel when `limitOpen`, otherwise the tab drawer (`sheetOf()` in `src/app/phone.ts`). The panel is mounted only while shown, and closing the drawer or tapping another tab (`closeSheet()`, `pickTab()`) ends the search; a panel open on a wide screen shows up in the drawer when the window gets narrow.
+- **The run bar is a glass card floating at the bottom edge of the canvas** (`.sd-runcard`). The find limit button is at the end of the first row (hidden while running), and the second row is for the scenario name. Practice cards don't cover it, and scroll on their own when they don't fit. When the drawer is open, the card moves above the drawer and keeps only the playback row; the scenario is changed in the settings drawer's "Scenario" tab.
+- **Dialogs** nearly fill the screen on phones; multi-column content becomes one column (the example browser's categories become a row of buttons that scrolls sideways); the header's description text moves to a line under the title (`.sd-dialog-head`, `.sd-dialog-sub`).
+- Embed mode (`?embed=1`) does not use the phone layout.
 
-## 9. 改 UI 的檢查清單
+## 9. UI change checklist
 
-1. 顏色和間距用 token，沒有寫死的值。
-2. 新的浮層用了 `--glass-bg` 和 `--glass-blur`；固定的面和資料沒有用玻璃。
-3. 彈性只在 `transform` 上。
-4. 新動畫加進了 `prefers-reduced-motion` 的關閉清單。
-5. 深色和淺色主題都截圖看過（headless）。
-6. 介面文字用英文寫在 `t()` 裡，繁中補在 `src/i18n/zh-TW.ts`。
-7. 移動或改名了 `data-testid` 時，一起改 `e2e/app.spec.ts`。
-8. 跑過 `npm run test:quick` 和 `npx playwright test`。
-9. 卡片多的範例（例如 `saas-stripe`）平移和縮放仍然順暢。
-10. 動到頂端列、執行列、面板或對話框時，用 390px 寬看過手機版（改到版面切換時再看 700px 和橫放的 844×390）（`e2e/app.spec.ts` 的 `phone layout`）。
+1. Colors and spacing use tokens, with no hard-coded values.
+2. New overlays use `--glass-bg` and `--glass-blur`; fixed surfaces and data don't use glass.
+3. Spring only on `transform`.
+4. New animations are in the `prefers-reduced-motion` off list.
+5. Screenshots checked in both dark and light themes (headless).
+6. UI text is written in English inside `t()`, with Traditional Chinese filled in `src/i18n/zh-TW.ts`.
+7. When a `data-testid` moves or is renamed, `e2e/app.spec.ts` changes with it.
+8. `npm run test:quick` and `npx playwright test` have run.
+9. Examples with many cards (for example `saas-stripe`) still pan and zoom smoothly.
+10. When the top bar, run bar, panels or dialogs change, the phone layout was checked at 390px wide (and at 700px and on its side at 844×390 when the layout switch changes) (`phone layout` in `e2e/app.spec.ts`).

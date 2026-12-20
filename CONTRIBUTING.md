@@ -64,7 +64,7 @@ Feature requests are welcome! Please:
 We welcome code contributions! Areas where we especially need help:
 - **Examples**: new designs and scenarios that teach one idea well
 - **Design briefs**: a new problem that starts from requirements (`examples/practice/briefs/`), with a reference design that passes and a first design that does not
-- **Component kinds**: a new kind of component. It is a code change in several places; [AGENTS.md](AGENTS.md) lists them under "新增一種元件"
+- **Component kinds**: a new kind of component. It is a code change in several places; [AGENTS.md](AGENTS.md) lists them under "Adding a component kind"
 - **Model accuracy**: cases where the simulation differs from how real systems behave
 - **Terraform import**: more resource types and providers
 - **Translations**: Traditional Chinese text in `src/i18n/zh-TW.ts`, and proofreading the English source text
@@ -108,7 +108,7 @@ loadsketch/
 └── e2e/                    # UI tests (Playwright, headless)
 ```
 
-[AGENTS.md](AGENTS.md) says where each kind of change goes (a new component kind, a new example, an engine behavior). Read it before a larger change. It is written in Traditional Chinese with an English summary at the end.
+[AGENTS.md](AGENTS.md) says where each kind of change goes (a new component kind, a new example, an engine behavior). Read it before a larger change.
 
 ## Contribution Workflow
 
@@ -200,14 +200,14 @@ Minimal design (`examples/designs/<slug>.json`):
 ```json
 {
   "schema": "loadsketch/design@1",
-  "name": "範例名稱",
-  "description": "一句話說明這個設計展示了什麼機制。",
+  "name": "Example name",
+  "description": "One sentence on the mechanism this design shows.",
   "nodes": [
     { "id": "users", "kind": "client", "pos": [0, 200] },
     {
       "id": "api",
       "kind": "service",
-      "label": "API 伺服器",
+      "label": "API server",
       "pos": [320, 200],
       "params": { "instances": 1, "concurrency": 4, "serviceMs": { "mean": 10, "cv": 1 } }
     }
@@ -223,7 +223,7 @@ Minimal scenario (`examples/scenarios/<slug>.json`, optional—skip if an existi
 ```json
 {
   "schema": "loadsketch/scenario@1",
-  "name": "穩定流量",
+  "name": "Steady traffic",
   "seed": 1,
   "durationS": 30,
   "traffic": { "rps": 100, "readRatio": 0.8 }
