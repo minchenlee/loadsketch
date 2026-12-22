@@ -1,19 +1,19 @@
 // Find the limit of the canvas design (roadmap-next M18, M24): steady traffic, raised step by step until
-// the design stops meeting the limits (src/engine/limit.ts, in src/worker/limit.worker.ts). A panel
+// the design stops meeting the limits (src/engine/limit.ts, several steps at once: src/app/limitSearch.ts). A panel
 // beside the canvas, not over it: each step, as it ends, colours the components by how busy they were
 // (the store's `limit`, shown on the cards for at least STEP_SHOW_MS), and the search's end marks the
-// component that went first. Cancel ends the worker. The answer is "under these assumptions it holds up
+// component that went first. Cancel ends the workers. The answer is "under these assumptions it holds up
 // to about X", with the limits and the assumptions it rests on, said as the CLI says it, with
 // rates written as the steps write them (limitLines()). An edit of the design or a run while it searches cancels it. The result is not
 // kept as a version.
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { CircleCheck, CircleX, Hourglass, TrendingUp, TriangleAlert, X } from 'lucide-react';
 import { useApp } from '../store.ts';
 import { assumptionsOf, sloOf, type Design, type Scenario } from '../../core/index.ts';
 import { finalMark, limitLines, limitProblems, limitReply, NO_WORK, STEP_SHOW_MS, type LimitState } from '../findLimit.ts';
 import { importMessage } from '../../i18n/importMessages.ts';
 import { t, tx } from '../../i18n/index.ts';
-import type { LimitReply, LimitRequest } from '../../worker/limit.worker.ts';
+import { startLimitSearch } from '../limitSearch.ts';
 
 const VERDICT = { pass: tx('Holds'), fail: tx('Does not hold'), insufficient: tx('Insufficient data') } as const;
 
@@ -29,14 +29,15 @@ export function FindLimitPanel() {
 }
 
 export function FindLimit() {
-  const worker = useRef<Worker | null>(null);
+  /** Ends the search. */
+  const stopSearch = useRef<() => void>(() => {});
   // the canvas as it was when the search started
   const [{ design, scenario }] = useState<{ design: Design; scenario: Scenario }>(() => {
     const st = useApp.getState();
     return { design: st.design(), scenario: structuredClone(st.scenario) };
   });
   // a design that does not run has no limit to find (the only check before a run); a search where no
-  // step failed and nothing did work says so at the end (searchCanvas())
+  // step failed and nothing did work says so at the end (limitSearch.ts)
   const [problems] = useState(() => limitProblems(design, scenario));
   const [s, setS] = useState<State>(() => (problems.length ? { phase: 'invalid', steps: [], problems } : { phase: 'running', steps: [] }));
   const [why, setWhy] = useState<Why | null>(null);
@@ -55,7 +56,7 @@ export function FindLimit() {
     const wasStopped = stoppedRef.current;
     stoppedRef.current = true;
     setStopped(true);
-    if (worker.current) stop(worker.current);
+    stopSearch.current();
     const st = useApp.getState();
     const cur = stateRef.current;
     if (cur.phase === 'running') st.setLimit(null);
@@ -68,41 +69,28 @@ export function FindLimit() {
   };
   // closed from outside (the phone sheet's X or a tab sets limitOpen false and unmounts the panel):
   // the same close, so the marks are the same. An unmount with the panel still open (the layout
-  // changed) only stops the worker; the new panel searches again.
+  // changed) only stops the search; the new panel searches again.
   const closeRef = useRef(close);
   closeRef.current = close;
   useEffect(() => () => void (useApp.getState().limitOpen || closeRef.current(false)), []);
 
   useEffect(() => {
     if (problems.length) return;
-    const w = new Worker(new URL('../../worker/limit.worker.ts', import.meta.url), { type: 'module' });
-    worker.current = w;
-    // a reply already queued when the search was cancelled or closed changes nothing
-    w.onmessage = (ev: MessageEvent<LimitReply>) => {
-      const r = ev.data;
-      setS((x) => limitReply(x, r));
-      if (r.type !== 'step') stop(w);
-    };
-    // a worker that cannot start or load: say why (as the compare view does), not an unhandled page error
-    w.onerror = (ev) => {
-      ev.preventDefault();
-      setS((x) => (x.phase === 'running' ? { ...x, phase: 'error', error: ev.message || t('could not start') } : x));
-      stop(w);
-    };
-    const req: LimitRequest = { design, scenario };
-    w.postMessage(req);
-    return () => stop(w);
+    // a worker that cannot start or load is an error reply, not an unhandled page error
+    const stop = startLimitSearch(design, scenario, (r) => setS((x) => limitReply(x, r)));
+    stopSearch.current = stop;
+    return stop;
   }, [design, scenario, problems]);
 
   const cancel = (reason?: Why) => {
     if (stateRef.current.phase !== 'running') return;
-    if (worker.current) stop(worker.current);
+    stopSearch.current();
     if (reason) setWhy(reason);
     setS((x) => (x.phase === 'running' ? { ...x, phase: 'cancelled' } : x));
   };
 
   // the canvas can be edited and run while the panel is open: stop any playback (even after the
-  // worker finished) and cancel a running search
+  // search finished) and cancel a running search
   useEffect(
     () =>
       useApp.subscribe((st, prev) => {
@@ -119,7 +107,11 @@ export function FindLimit() {
 
   // the canvas follows the steps, each for at least STEP_SHOW_MS, then shows where the search ended
   const [shown, setShown] = useState(0);
+  // counted from when the step is on the canvas: on a busy computer that is a few ms after its timer
   const shownAt = useRef(0);
+  useLayoutEffect(() => {
+    if (shown) shownAt.current = Date.now();
+  }, [shown]);
   useEffect(() => {
     if (stopped) return;
     const st = useApp.getState();
@@ -131,7 +123,6 @@ export function FindLimit() {
       const h = setTimeout(() => {
         if (stoppedRef.current) return;
         const x = s.steps[shown];
-        shownAt.current = Date.now();
         useApp.getState().setLimit({ rps: x.rps, util: x.util });
         setShown(shown + 1);
       }, Math.max(0, shownAt.current + STEP_SHOW_MS - Date.now()));
@@ -311,10 +302,3 @@ const CRITERION: Record<string, string> = {
   'simulate.drain': tx('work left after the traffic stopped'),
 };
 const criterionName = (id: string) => (CRITERION[id] ? t(CRITERION[id]) : id);
-
-/** End a worker and drop its handlers, so nothing it already sent is read. */
-function stop(w: Worker) {
-  w.onmessage = null;
-  w.onerror = null;
-  w.terminate();
-}

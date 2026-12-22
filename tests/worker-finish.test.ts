@@ -3,7 +3,7 @@
 // stopping or restarting mid-finish has no race conditions.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { Simulation } from '../src/engine/index.ts';
 import { sayResult } from '../src/i18n/say.ts';
 import type { Design, Scenario } from '../src/schema/design.ts';
@@ -174,6 +174,45 @@ describe('sim.worker.ts finish / stop / restart protocol', () => {
       await new Promise((r) => setTimeout(r, 120));
       expect(messages.filter((m) => m.run === 3).length).toBe(countAtDrainStop);
       expect(messages.some((m) => m.run === 3 && m.type === 'result')).toBe(false);
+    } finally {
+      fakeSelf.onmessage?.({ data: { type: 'stop' } } as MessageEvent<ToWorker>);
+      if (origSelf === undefined) delete (globalThis as Record<string, unknown>).self;
+      else (globalThis as Record<string, unknown>).self = origSelf;
+    }
+  });
+
+  it('a copy of the run goes to the end meanwhile: Skip to end has the result at once, with every window and event once', { timeout: 60_000 }, async () => {
+    const messages: FromWorker[] = [];
+    const fakeSelf: { onmessage: ((ev: MessageEvent<ToWorker>) => void) | null; postMessage: (m: FromWorker) => void } = { onmessage: null, postMessage: (m) => messages.push(m) };
+    const origSelf = (globalThis as Record<string, unknown>).self;
+    (globalThis as Record<string, unknown>).self = fakeSelf;
+    vi.resetModules();
+    try {
+      await import('../src/worker/sim.worker.ts');
+      const dispatch = (data: ToWorker) => fakeSelf.onmessage!({ data } as MessageEvent<ToWorker>);
+      const design = loadDesign('async-reliable');
+      const scenario = loadScenario('worker-crash');
+      const ref = new Simulation(design, scenario, { tracesPerSec: 150, maxTraces: 100000 });
+      ref.runUntil(ref.durationMs);
+      const atEnd = ref.liveState();
+      const result = ref.runToEnd();
+      for (const [run, waitMs] of [[1, 30], [2, 400], [3, 4000]]) {
+        dispatch({ type: 'start', design, scenario, speed: 1, run });
+        await new Promise((r) => setTimeout(r, waitMs));
+        dispatch({ type: 'pause', paused: true });
+        const mine = () => messages.filter((m) => m.run === run);
+        expect(mine().some((m) => m.type === 'result')).toBe(false);
+        dispatch({ type: 'finish' });
+        // the last one had the time to get to the end: the answer is there before the call returns
+        if (run === 3) expect(mine().at(-1)!.type).toBe('result');
+        const deadline = Date.now() + 20_000;
+        while (mine().at(-1)!.type !== 'result' && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+        expect(sayResult((mine().at(-1) as Extract<FromWorker, { type: 'result' }>).result)).toEqual(result);
+        const frames = mine().filter((m) => m.type === 'frame');
+        expect(frames.flatMap((m) => m.windows)).toEqual(ref.allWindows());
+        expect(frames.flatMap((m) => m.timeline)).toEqual(ref.rawTimeline(0));
+        expect(frames.flatMap((m) => m.snaps).at(-1)).toEqual({ t: ref.durationMs, live: atEnd });
+      }
     } finally {
       fakeSelf.onmessage?.({ data: { type: 'stop' } } as MessageEvent<ToWorker>);
       if (origSelf === undefined) delete (globalThis as Record<string, unknown>).self;

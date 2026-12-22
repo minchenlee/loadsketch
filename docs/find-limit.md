@@ -6,7 +6,7 @@
 
 - 執行列按鈕：`src/app/components/RunBar.tsx`。
 - 找上限面板：`src/app/components/FindLimit.tsx` 的 `FindLimitPanel`。面板開在畫布旁邊，不蓋住畫布；開著時右側面板先收起來（`src/app/App.tsx`）。
-- Worker 與搜尋進入點：`src/worker/limit.worker.ts` 跑 `src/app/findLimit.ts` 的 `searchCanvas()`，包住 `src/engine/limit.ts` 的 `findLimitOf()`。
+- Search and workers: `src/app/limitSearch.ts` (`startLimitSearch()`) decides which steps to run and runs several at once; `src/worker/limit.worker.ts` runs one step (`simulatePeak()`). `searchCanvas()` in `src/app/findLimit.ts` is the same search on one thread; `tests/limit-search.test.ts` checks that both agree.
 - 元件卡片上色：`src/app/components/ComponentNode.tsx` 的 `LimitRow`，讀取 store 的 `limit`（`LimitMark`）。
 - 畫布頂端進度提示：`src/app/components/Canvas.tsx` 的 `LimitNote`。
 

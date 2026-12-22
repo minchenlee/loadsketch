@@ -81,32 +81,48 @@ export function sampleDuration(r: Rng, mean: number, cv: number): number {
   return sampleGammaShape(r, k) * (mean / k);
 }
 
+/** The key popularity last built: a search runs many simulations over the same keys. */
+let lastCdf: { n: number; s: number; cdf: Float64Array; guide: Int32Array } | null = null;
+
+/** P(key ≤ k) for each key, and a guide: for u in [j, j + 1) / size, the answer is between guide[j] and guide[j + 1]. */
+function zipfCdf(n: number, s: number): NonNullable<typeof lastCdf> {
+  if (lastCdf?.n === n && lastCdf.s === s) return lastCdf;
+  const cdf = new Float64Array(n);
+  let acc = 0;
+  for (let k = 0; k < n; k++) {
+    acc += 1 / Math.pow(k + 1, s);
+    cdf[k] = acc;
+  }
+  for (let k = 0; k < n; k++) cdf[k] /= acc;
+  const size = Math.min(65536, n);
+  const guide = new Int32Array(size + 1);
+  let k = 0;
+  for (let j = 0; j <= size; j++) {
+    while (k < n - 1 && cdf[k] < j / size) k++;
+    guide[j] = k;
+  }
+  lastCdf = { n, s, cdf, guide };
+  return lastCdf;
+}
+
 /**
  * Keys 0..n-1 with P(k) ∝ 1 / (k + 1)^s. s = 0 is uniform. Key 0 is the most popular.
  * Uses a precomputed CDF (n ≤ 1e6 keeps it under 8 MB).
  */
 export class KeySampler {
-  private cdf: Float64Array | null = null;
+  private zipf: { cdf: Float64Array; guide: Int32Array } | null = null;
   readonly n: number;
   constructor(n: number, s: number) {
     this.n = Math.max(1, Math.floor(n));
-    if (s > 0 && this.n > 1) {
-      const cdf = new Float64Array(this.n);
-      let acc = 0;
-      for (let k = 0; k < this.n; k++) {
-        acc += 1 / Math.pow(k + 1, s);
-        cdf[k] = acc;
-      }
-      for (let k = 0; k < this.n; k++) cdf[k] /= acc;
-      this.cdf = cdf;
-    }
+    if (s > 0 && this.n > 1) this.zipf = zipfCdf(this.n, s);
   }
   sample(r: Rng): number {
     const u = r();
-    if (!this.cdf) return Math.floor(u * this.n);
-    const cdf = this.cdf;
-    let lo = 0;
-    let hi = this.n - 1;
+    if (!this.zipf) return Math.floor(u * this.n);
+    const { cdf, guide } = this.zipf;
+    const j = Math.floor(u * (guide.length - 1));
+    let lo = guide[j];
+    let hi = guide[j + 1];
     while (lo < hi) {
       const mid = (lo + hi) >>> 1;
       if (cdf[mid] < u) lo = mid + 1;
