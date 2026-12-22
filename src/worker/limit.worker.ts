@@ -1,23 +1,23 @@
-// Finds the limit of the canvas design off the main thread (roadmap-next M18): searchCanvas()
-// (src/app/findLimit.ts: the checks, then src/engine/limit.ts) with the canvas scenario's settings and
-// none of its events. Each step is posted as it ends (the dialog shows the progress); to cancel, the
-// app ends the worker.
-import { searchCanvas, type LimitReply } from '../app/findLimit.ts';
-import { setLang, type Lang } from '../i18n/index.ts';
+// Runs one step of the limit search off the main thread (roadmap-next M18): the canvas design under
+// steady traffic, with the canvas scenario's settings and none of its events. src/app/limitSearch.ts
+// decides which steps to run and ends the workers. It has no translations: the panel checks the design
+// before it starts a search, so the numbers and ids sent back are all the reader sees.
+import { reachesWork, workNodes } from '../app/findLimit.ts';
+import { simulatePeak, stepOf, type LimitStep } from '../engine/limit.ts';
 import type { Design, Scenario } from '../schema/design.ts';
 
-export type { LimitReply } from '../app/findLimit.ts';
-export interface LimitRequest { lang: Lang; design: Design; scenario: Scenario }
-
-const post = (r: LimitReply) => (self as unknown as Worker).postMessage(r);
+export interface LimitRequest { design: Design; scenario: Scenario; rps: number }
+/** `k`: the step ran at 1/k of the size; `util`: each component's busy share; `worked`: a component that does work got a request. */
+export type LimitStepReply = { step: LimitStep; k: number; util: Record<string, number>; worked: boolean } | { error: string };
 
 self.onmessage = (ev: MessageEvent<LimitRequest>) => {
-  const { lang, design, scenario } = ev.data;
-  setLang(lang);
+  const { design, scenario, rps } = ev.data;
+  let reply: LimitStepReply;
   try {
-    const r = searchCanvas(design, scenario, (step, k, util) => post({ type: 'step', step, k, util }));
-    post('problems' in r ? { type: 'invalid', problems: r.problems } : { type: 'done', result: r.result, noWork: r.noWork });
+    const run = simulatePeak(design, scenario, rps);
+    reply = { step: stepOf(rps, run), k: run.sim.scale ?? 1, util: run.loadUtil, worked: reachesWork(run, workNodes(design)) };
   } catch (e) {
-    post({ type: 'error', error: (e as Error).message });
+    reply = { error: (e as Error).message };
   }
+  (self as unknown as Worker).postMessage(reply);
 };

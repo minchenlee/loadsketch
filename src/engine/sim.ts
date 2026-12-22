@@ -10,12 +10,15 @@
 // - Arrivals, request class, key and trace sampling use their own random streams, so two designs run
 //   with the same scenario see the same traffic.
 
-import { EventQueue } from './heap.ts';
+import { EventQueue, type Action, type Lane } from './heap.ts';
 import { Histogram, type LatencySummary } from './histogram.ts';
+import { LruCache } from './lru.ts';
 import { KeySampler, keyBucket, makeRng, sampleDuration, sampleExp, type Rng } from './rng.ts';
 import { ekm1, mgc } from './theory.ts';
 import { ROLLOUT_KINDS, planScale, scaleDesign, scaleLive, scaleResult, scaleWindow, type ScalePlan } from './scale.ts';
-import { getLocaleInfo, t, tx } from '../i18n/index.ts';
+import { tx } from '../i18n/index.ts';
+import { sayResult, sayTimeline } from '../i18n/say.ts';
+import { msg, phrase, type EngineText } from './text.ts';
 import { KINDS, STORE_KINDS, fanoutApplies, resolveParams, type Dist, type ResolvedParams } from '../schema/kinds.ts';
 import {
   RESULT_SCHEMA,
@@ -68,6 +71,12 @@ interface Outcome {
   cross?: [string, string];
 }
 type Done = (o: Outcome) => void;
+// The usual answers, shared: an outcome is never changed after it is made.
+const OK: Outcome = { ok: true };
+const HIT: Outcome = { ok: true, hit: true };
+const MISS: Outcome = { ok: true, hit: false };
+const DEGRADED: Outcome = { ok: true, degraded: true };
+const FELL_BACK: Outcome = { ok: true, degraded: true, fellBack: true };
 
 export interface TraceHop {
   edge: string;
@@ -112,6 +121,8 @@ interface Req {
   trace?: TraceHop[];
   /** The API this request calls, when the design names its APIs. */
   api?: string;
+  /** Position of its client timeout in the timeout lane (-1: not there). */
+  timer?: number;
   /** A write: when the database committed it. */
   committedAt?: number;
   /**
@@ -126,31 +137,154 @@ interface Req {
 }
 
 type FailCounts = Record<FailReason, number>;
+const FAILED = Object.fromEntries(FAIL_REASONS.map((reason) => [reason, { ok: false, reason }])) as Record<FailReason, Outcome>;
 const zeroFails = (): FailCounts => ({ timeout: 0, queue_full: 0, error: 0, rate_limited: 0, shed: 0, circuit_open: 0, down: 0, throttled: 0, bulkhead: 0, codel: 0 });
 const opName = (op: Op): TraceHop['op'] => (op === READ ? 'read' : op === WRITE ? 'write' : op === CACHE_SET ? 'cache_set' : 'cache_del');
 
 // ---------------------------------------------------------------------------------------------
 // Runtime structures
 
-interface Job {
+/** What a job is: a request at a station, a copy of a write a replica applies, or a queue message. */
+type JobKind = 'request' | 'replica' | 'message';
+
+/** Work that takes a slot of an instance. What it does is in startJob(), workDone() and failJob(). */
+class Job {
+  kind: JobKind;
   req: Req;
   op: Op;
+  inst: Instance;
   tq: number; // time queued
-  ts: number; // time started
-  dead: boolean;
+  ts = 0; // time started
+  dead = false;
   /** Slot already given back (cache read-through frees the slot before it answers). */
-  released?: boolean;
+  released = false;
   /** Number of synchronous downstream calls this job is currently waiting on. */
-  waitCalls?: number;
-  hop?: TraceHop;
+  waitCalls = 0;
+  hop: TraceHop | undefined;
   /** A database write sent to every copy (fan-out): this copy is the write, it is not replicated. */
-  direct?: boolean;
-  run: (job: Job, inst: Instance) => void;
-  fail: (reason: FailReason) => void;
-  /** Drop a job whose deadline passed before it started (the caller has already given up). */
-  expire?: () => void;
+  direct: boolean;
+  /** The answer to whoever sent it. */
+  done: Done;
+  /** A message: it failed (not used by the others). */
+  failed: (() => void) | null = null;
+  /** A message: how long its delivery takes (part of the hold). */
+  lane: Lane | null = null;
+  deliveryMs = 0;
   /** Database replication work: the replica's epoch when it was sent (a failover makes it stale). */
-  replEpoch?: number;
+  replEpoch: number | undefined = undefined;
+  /** A database write: its time without slowdowns (what the replicas spend), and with them. A replica's job: its cost. */
+  baseMs = 0;
+  workMs = 0;
+  /** The instance's crash count when the work started (a crash frees the row lock itself). */
+  crash = 0;
+  /** Neighbours in the instance's list of jobs in progress. */
+  prev: Job | null = null;
+  next: Job | null = null;
+  constructor(kind: JobKind, req: Req, op: Op, inst: Instance, tq: number, done: Done, hop: TraceHop | undefined, direct: boolean) {
+    this.kind = kind;
+    this.req = req;
+    this.op = op;
+    this.inst = inst;
+    this.tq = tq;
+    this.done = done;
+    this.hop = hop;
+    this.direct = direct;
+  }
+}
+
+/** Jobs that hold a slot, in the order they started. */
+class JobList {
+  private head: Job | null = null;
+  private tail: Job | null = null;
+  add(j: Job): void {
+    j.prev = this.tail;
+    j.next = null;
+    if (this.tail) this.tail.next = j;
+    else this.head = j;
+    this.tail = j;
+  }
+  delete(j: Job): void {
+    if (j.prev) j.prev.next = j.next;
+    else this.head = j.next;
+    if (j.next) j.next.prev = j.prev;
+    else this.tail = j.prev;
+    j.prev = null;
+    j.next = null;
+  }
+  all(): Job[] {
+    const out: Job[] = [];
+    for (let j = this.head; j; j = j.next) out.push(j);
+    return out;
+  }
+  clear(): void {
+    this.head = null;
+    this.tail = null;
+  }
+}
+
+/** A call over an edge: its attempts, until one succeeds or no retry is left. */
+class Call {
+  edge: EdgeRT;
+  req: Req;
+  op: Op;
+  done: Done;
+  route: Route | undefined;
+  /** The caller's instance (its bulkhead and idle connections are per instance); null: the whole edge. */
+  caller: Instance | null;
+  noFallback: boolean;
+  /** The caller's wait is measured from t0; `job`: its job, which waits with it. */
+  waiting = false;
+  t0 = 0;
+  job: Job | null = null;
+  attempt = 0;
+  /** Retry-budget second of the retry waiting for its backoff (-1: no budget); null: none waits. */
+  reserved: number | null = null;
+  constructor(edge: EdgeRT, req: Req, op: Op, done: Done, route: Route | undefined, caller: Instance | null, noFallback: boolean) {
+    this.edge = edge;
+    this.req = req;
+    this.op = op;
+    this.done = done;
+    this.route = route;
+    this.caller = caller;
+    this.noFallback = noFallback;
+  }
+}
+
+/** One attempt of a call: one copy, or two with hedging. */
+class Attempt {
+  call: Call;
+  settled = false;
+  timedOut = false;
+  /** Adaptive throttling counts a call when its answer is known, or after THROTTLE_HUNG_MS without one. */
+  hung = false;
+  hop: TraceHop | undefined;
+  first: Copy | null = null;
+  second: Copy | null = null;
+  /** Position of its timeout in the edge's timeout lane (-1: not there). */
+  timer = -1;
+  constructor(call: Call, hop: TraceHop | undefined) {
+    this.call = call;
+    this.hop = hop;
+  }
+}
+
+/** One copy of an attempt on its way. It holds the caller's connection until the attempt settles. */
+class Copy {
+  at: Attempt;
+  inst: Instance | null;
+  hedge: boolean;
+  conn: boolean;
+  open = true;
+  replied = false;
+  /** Its answer while that travels back, and the regions it crosses (checked again when it arrives). */
+  reply: Outcome | null = null;
+  cross: [string, string] | undefined = undefined;
+  constructor(at: Attempt, inst: Instance | null, hedge: boolean, conn: boolean) {
+    this.at = at;
+    this.inst = inst;
+    this.hedge = hedge;
+    this.conn = conn;
+  }
 }
 
 class Deque<T> {
@@ -276,6 +410,11 @@ interface RolloutRT {
   fail: number;
 }
 
+/** Bumped when anything changes that decides where a load balancer may send (TargetList is built from it). */
+interface Topology {
+  version: number;
+}
+
 class Instance {
   node: NodeRT;
   idx: number;
@@ -285,10 +424,17 @@ class Instance {
   q = new Deque<Job>();
   /** Last time the queue was empty (CoDel, adaptive LIFO). */
   qEmptyAt = 0;
-  down = false;
+  private isDown = false;
+  get down(): boolean {
+    return this.isDown;
+  }
+  set down(v: boolean) {
+    this.isDown = v;
+    this.node.topology.version++;
+  }
   /** Outages in progress (a down event, a region outage): down while above 0. */
   outages = 0;
-  inflight = new Set<Job>();
+  inflight = new JobList();
   /** Jobs that gave their slot back early (cache read/write-through) and have not answered yet. */
   detached = new Set<Job>();
   lastT = 0;
@@ -298,8 +444,7 @@ class Instance {
   wWaitArea = 0;
   w: InstStats = zeroInst();
   tot: InstStats = zeroInst();
-  lru: Map<number, number> | null = null;
-  lruCap = 0;
+  lru: LruCache | null = null;
   /** Cache, coalescing: keys being fetched from the store, and the callers waiting for each. */
   fills: Map<number, Done[]> | null = null;
   /** Cache, leases: key → time the lease expires. */
@@ -314,7 +459,7 @@ class Instance {
   kept = false;
   /** Active connections from load balancers (for least_conn / p2c). */
   active = 0;
-  role = ''; // 'primary' | 'replica' | 'shard-2 primary' ... for display
+  role: EngineText = ''; // 'primary' | 'replica' | 'shard-2 primary' ... for display
   /** Region the instance runs in (a database's replicas can be in another region than its primary). */
   region: string | undefined;
   /** Times it went down (a failover checks that the primary is still down from the same crash). */
@@ -330,7 +475,15 @@ class Instance {
    * Autoscaling state. 'on' serves; 'boot' was launched and is not ready yet; 'retiring' takes no
    * new work and turns 'off' when it is idle; 'off' is not provisioned. Fixed nodes stay 'on'.
    */
-  state: 'on' | 'off' | 'boot' | 'retiring' = 'on';
+  private stateNow: 'on' | 'off' | 'boot' | 'retiring' = 'on';
+  get state(): 'on' | 'off' | 'boot' | 'retiring' {
+    return this.stateNow;
+  }
+  set state(v: 'on' | 'off' | 'boot' | 'retiring') {
+    this.stateNow = v;
+    // a load balancer sends to a function as a whole, and its environments come and go all the time
+    if (this.node.kind !== 'function') this.node.topology.version++;
+  }
   /** Cold start: until this time (ms) the service time is longer, falling linearly to normal. */
   warmUntil = 0;
   /** Gray failure: this instance alone is slower, or fails more often, than the rest of its node. */
@@ -367,7 +520,7 @@ class Instance {
    */
   pendingAt: Map<number, number[]> | null = null;
   /** Database with row locks: key → writes waiting for that row's lock (present while it is held). */
-  locks: Map<number, (() => void)[]> | null = null;
+  locks: Map<number, Job[]> | null = null;
   /** Replication lag (ms): age of the oldest unapplied write, 0 when caught up. */
   lag(now: number): number {
     if (!this.commits || this.commits.size === 0) return 0;
@@ -544,6 +697,9 @@ class EdgeRT {
   fanout: number;
   quorum: number;
   rng: Rng;
+  /** Events one trip over this edge from now, and its timeouts. */
+  lane!: Lane;
+  timeoutLane!: Lane;
   w: EdgeStats = zeroEdge();
   tot: EdgeStats = zeroEdge();
   /** Blocking wait time accumulated by callers over this edge in the current window (internal only). */
@@ -688,13 +844,50 @@ class EdgeRT {
   }
 }
 
-/** How a load balancer chooses the instance for each attempt and learns when it answered. */
+/** Where a load balancer can send: an instance, or a node that picks its own (null). */
+interface Target {
+  edge: EdgeRT;
+  inst: Instance | null;
+}
+
+/** Targets of a load balancer, and which of them it would send to now (kept until something changes). */
+class TargetList {
+  readonly all: Target[];
+  /** Topology version and time (exclusive, an ejection ends then) up to which `ok` holds. */
+  version = -1;
+  until = -Infinity;
+  /** The targets it would send to, and per target of `all` whether it is one of them. */
+  ok: Target[] = [];
+  isOk: boolean[] = [];
+  /** Its checks took out every target, so it sends to all registered ones. */
+  failOpen = false;
+  /** The targets on one edge. */
+  private byEdge = new Map<EdgeRT, TargetList>();
+  private insts: Instance[] | null = null;
+  constructor(all: Target[]) {
+    this.all = all;
+  }
+  on(edge: EdgeRT): TargetList {
+    let l = this.byEdge.get(edge);
+    if (!l) {
+      const some = this.all.filter((x) => x.edge === edge);
+      this.byEdge.set(edge, (l = some.length === this.all.length ? this : new TargetList(some)));
+    }
+    return l;
+  }
+  instances(): Instance[] {
+    return (this.insts ??= [...new Set(this.all.map((x) => x.inst).filter((i): i is Instance => i !== null))]);
+  }
+}
+const NO_TARGETS = new TargetList([]);
+
+/** One request at a load balancer: it picks the instance for each copy sent, and learns how that went. */
 interface Route {
-  /** `avoid`: an instance not to pick if another one is available (a hedge goes to a different one). */
-  pick: (avoid?: Instance | null) => Instance | null;
-  settle: (inst: Instance | null) => void;
-  /** The outcome of one call to `inst` (for passive health checking). */
-  report?: (inst: Instance | null, o: Outcome) => void;
+  lb: NodeRT;
+  /** The picked target for the first attempt; a retry picks again among the targets on the same edge. */
+  first: Target;
+  among: TargetList;
+  picks: number;
 }
 
 /** What a load balancer believes about one instance behind it. */
@@ -720,7 +913,9 @@ interface QMsg {
   tEnq: number;
   tVis: number;
   receives: number;
-  gen: number;
+  /** Its queue, and the position of its visibility timeout in that queue's lane (-1: none). */
+  qs: QueueNodeState;
+  timer: number;
   acked: boolean;
   hidden: boolean;
   /** Ended as a failure (moved to the DLQ or expired): a late completion no longer counts. */
@@ -733,6 +928,8 @@ interface QMsg {
 interface QueueNodeState {
   node: NodeRT;
   msgs: Deque<QMsg>;
+  /** Visibility timeouts. */
+  hideLane: Lane;
   /** at-least-once: delivered messages that are neither deleted nor visible again */
   hidden: number;
   /** at-least-once: deliveries that a worker failed, so the message stayed and held its group (whole run) */
@@ -777,7 +974,7 @@ interface DnsTarget {
 class NodeRT {
   id: string;
   kind: string;
-  label: string;
+  label: EngineText;
   region: string | undefined;
   replicaRegion: string | undefined;
   /** Database: which instance of each shard is the primary now (offset in the shard; failover changes it). */
@@ -796,7 +993,15 @@ class NodeRT {
   insts: Instance[] = [];
   w: NodeStats = zeroNode();
   tot: NodeStats = zeroNode();
-  down = false;
+  topology: Topology;
+  private isDown = false;
+  get down(): boolean {
+    return this.isDown;
+  }
+  set down(v: boolean) {
+    this.isDown = v;
+    this.topology.version++;
+  }
   /** Outages in progress for the whole node: down while above 0. */
   outages = 0;
   /** Times the whole node went down (a request inside it when it failed is lost, even if it is back). */
@@ -823,7 +1028,9 @@ class NodeRT {
   /** Cache: it has an edge to another cache (cross-region replication of its sets and deletes). */
   replicates = false;
   /** Load balancer: the targets for a read and for a write, per API (as plans). */
-  lbSets = new Map<string, { edge: EdgeRT; inst: Instance | null }[][]>();
+  lbSets = new Map<string, TargetList[]>();
+  /** The edges that carry each operation (by Op), per API. */
+  edgeSets = new Map<string, EdgeRT[][]>();
   /** DNS failover: what the health check believes about each target, and when the answer last changed. */
   dns = new Map<EdgeRT, DnsTarget>();
   /** Load balancer: its view of each instance behind it (health checks, outlier ejection). */
@@ -865,10 +1072,11 @@ class NodeRT {
   get elastic(): boolean {
     return this.auto || this.kind === 'function';
   }
-  constructor(n: DesignNode, seed: number) {
+  constructor(n: DesignNode, seed: number, topology: Topology) {
+    this.topology = topology;
     this.id = n.id;
     this.kind = n.kind;
-    this.label = n.label ?? (KINDS[n.kind] ? t(KINDS[n.kind].label) : n.id);
+    this.label = n.label ?? (KINDS[n.kind] ? msg(KINDS[n.kind].label) : n.id);
     this.region = n.region;
     this.replicaRegion = n.replicaRegion;
     this.p = resolveParams(n.kind, n.params as Record<string, unknown> | undefined);
@@ -952,18 +1160,19 @@ export interface LiveNode {
   depth?: number;
 }
 
-export interface TimelineEvent {
+/** `T`: its texts. The simulation keeps ids and arguments (EngineText); the page and the CLI read strings. */
+export interface TimelineEvent<T = string> {
   t: number; // seconds
   node?: string;
   type: string;
-  text: string;
+  text: T;
   /** A divergence entry: the writes it reports. */
   count?: number;
 }
 
-export interface NodeResult {
+export interface NodeResult<T = string> {
   kind: string;
-  label: string;
+  label: T;
   arrivals: number;
   rps: number;
   ok: number;
@@ -1016,8 +1225,8 @@ export interface NodeResult {
   peakUtilization?: number;
   peakAtS?: number;
   peakQueue?: number;
-  instances?: { idx: number; role: string; utilization: number; avgQueue: number; started: number; waitMs: number; theory?: TheoryRow }[];
-  theory?: TheoryRow;
+  instances?: { idx: number; role: T; utilization: number; avgQueue: number; started: number; waitMs: number; theory?: TheoryRow<T> }[];
+  theory?: TheoryRow<T>;
   /** Jobs dropped before they started because their deadline had passed (deadline propagation); queue: messages past their TTL. */
   expired?: number;
   /** Queue (at-least-once): messages made visible again, processed twice, and moved to the dead-letter queue. */
@@ -1029,7 +1238,7 @@ export interface NodeResult {
   function?: { limit: number; provisioned: number; peakEnvs: number; endEnvs: number; coldStarts: number; throttles: number };
 }
 
-export interface TheoryRow {
+export interface TheoryRow<T = string> {
   model: string;
   servers: number;
   lambdaPerSec: number;
@@ -1039,10 +1248,10 @@ export interface TheoryRow {
   waitMs: number | null; // null = unstable (ρ ≥ 1)
   simWaitMs: number;
   simPWait: number;
-  note?: string;
+  note?: T;
 }
 
-export interface SimResult {
+export interface SimResult<T = string> {
   schema: typeof RESULT_SCHEMA;
   design: string;
   scenario: { name: string; seed: number; durationS: number; warmupS: number; rps: number; readRatio: number; clientTimeoutMs: number };
@@ -1068,20 +1277,20 @@ export interface SimResult {
   };
   bottleneck: {
     node: string;
-    label: string;
+    label: T;
     instance?: number;
     /** Average utilisation over the measured time of the named instance: the one that rejected the most requests, else the busiest. */
     utilization: number;
     peakUtilization: number;
     peakAtS: number;
     avgQueue: number;
-    why: string;
+    why: T;
   } | null;
   /** Per API, when the design names its APIs: requests sent in the measured time and how they ended. */
   apis?: Record<string, { op: 'read' | 'write'; offered: number; ok: number; fail: number; errorRate: number; latencyMs: LatencySummary }>;
-  nodes: Record<string, NodeResult>;
+  nodes: Record<string, NodeResult<T>>;
   edges: Record<string, { from: string; to: string; calls: number; rps: number; ok: number; fail: number; retries: number; late: number; denied?: number; throttled?: number; bulkhead?: number; fallbacks?: number; hedges?: number; hedgeWins?: number; attempts?: number; copies?: number; crossRegion?: number; connects?: number }>;
-  timeline: TimelineEvent[];
+  timeline: TimelineEvent<T>[];
   /** Simulated at 1/scale of the traffic and capacity; the counts here are multiplied back (absent: full size). */
   scale?: number;
 }
@@ -1169,9 +1378,12 @@ export class Simulation {
   readonly measureToMs: number;
 
   private q = new EventQueue();
+  /** The client timeouts. */
+  private clientLane: Lane;
   private nodes: NodeRT[] = [];
   private byId = new Map<string, NodeRT>();
   private edges: EdgeRT[] = [];
+  private topology: Topology = { version: 0 };
   private clients: NodeRT[] = [];
   private clientWeights: number[] = [];
   private rArr: Rng;
@@ -1221,7 +1433,7 @@ export class Simulation {
   private windowsRead = 0;
   private traces: Trace[] = [];
   private tracesRead = 0;
-  private timeline: TimelineEvent[] = [];
+  private timeline: TimelineEvent<EngineText>[] = [];
   /** One-way latency between two regions, ms. */
   private interRegionMs: number;
   /** Network partitions in progress: region pair → how many (they can overlap). */
@@ -1267,6 +1479,7 @@ export class Simulation {
     for (const x of design.apis ?? []) {
       if ((x.share ?? 1) > 0) this.apis.push({ name: x.name, op: x.op === 'write' ? WRITE : READ, share: x.share ?? 1, offered: 0, ok: 0, fail: 0, hist: new Histogram() });
     }
+    this.clientLane = this.q.lane(this.sc.clientTimeoutMs);
     this.maxEvents = opts.maxEvents ?? 300_000_000;
     this.maxTraces = opts.maxTraces ?? 400;
     this.sampleP = this.sc.rps > 0 ? Math.min(1, (opts.tracesPerSec ?? 40) / this.sc.rps) : 0;
@@ -1291,7 +1504,7 @@ export class Simulation {
 
   private build(seed: number): void {
     for (const n of this.design.nodes) {
-      const rt = new NodeRT(n, seed);
+      const rt = new NodeRT(n, seed, this.topology);
       this.nodes.push(rt);
       this.byId.set(rt.id, rt);
       this.makeInstances(rt);
@@ -1301,7 +1514,7 @@ export class Simulation {
       }
       if (rt.kind === 'queue') {
         const groups = rt.str('ordering') === 'fifo' ? Math.max(1, rt.num('groups')) : 0;
-        rt.queue = { node: rt, msgs: new Deque(), hidden: 0, failedRx: 0, consumers: [], rr: 0, lastT: 0, groups, busy: new Set(), parked: new Map(), parkedN: 0, fns: [] };
+        rt.queue = { node: rt, msgs: new Deque(), hideLane: this.q.lane(rt.num('visibilityTimeoutMs')), hidden: 0, failedRx: 0, consumers: [], rr: 0, lastT: 0, groups, busy: new Set(), parked: new Map(), parkedN: 0, fns: [] };
       }
       if (rt.kind === 'circuit_breaker') {
         const size = Math.max(1, Math.ceil(rt.num('windowS')));
@@ -1313,6 +1526,8 @@ export class Simulation {
       const from = this.byId.get(e.from)!;
       const to = this.byId.get(e.to)!;
       const rt = new EdgeRT(e, from, to, seed, this.interRegionMs);
+      rt.lane = this.q.lane(rt.latency);
+      rt.timeoutLane = this.q.lane(rt.timeoutMs);
       this.edges.push(rt);
       if (rt.fallback) this.anyFallback = true;
       from.out.push(rt);
@@ -1367,8 +1582,8 @@ export class Simulation {
         n.prim.push(0);
         for (let r = 0; r < per; r++) {
           const inst = new Instance(n, n.insts.length, n.num('connections'), n.num('queueLimit'));
-          const role = r === 0 ? t('Primary') : t('Replica {r}', { r });
-          inst.role = shards > 1 ? t('Shard {s} {role}', { s, role }) : role;
+          const role = r === 0 ? msg('Primary') : msg('Replica {r}', { r });
+          inst.role = shards > 1 ? msg('Shard {s} {role}', { s, role }) : role;
           // the first localReplicas replicas stay with the primary; the others are in replicaRegion
           inst.region = r <= n.num('localReplicas') ? n.region : (n.replicaRegion ?? n.region);
           // every instance of a replicated shard can become a replica (after a failover)
@@ -1393,8 +1608,7 @@ export class Simulation {
       inst.role = count > 1 ? `#${i}` : '';
       inst.region = n.region;
       if (n.kind === 'cache' && n.str('mode') === 'lru') {
-        inst.lru = new Map();
-        inst.lruCap = Math.max(1, Math.ceil(n.num('capacityKeys') / count));
+        inst.lru = new LruCache(Math.max(1, Math.ceil(n.num('capacityKeys') / count)));
         if (n.str('stampede') === 'coalesce') inst.fills = new Map();
         if (n.str('stampede') === 'lease') inst.leases = new Map();
       }
@@ -1440,13 +1654,18 @@ export class Simulation {
    * target (none healthy: among all), and the policy picks among that edge's targets. Equal
    * weights: one pool of every target, as before (no random draw is added).
    */
-  private lbWeighted(n: NodeRT, all: { edge: EdgeRT; inst: Instance | null }[]): { edge: EdgeRT; inst: Instance | null }[] {
-    if (!all.length) return all;
-    const w0 = all[0].edge.weight;
-    if (all.every((x) => x.edge.weight === w0)) return w0 > 0 ? all : [];
-    const edges = [...new Set(all.filter((x) => x.edge.weight > 0).map((x) => x.edge))];
-    if (edges.length <= 1) return edges.length ? all.filter((x) => x.edge === edges[0]) : [];
-    const up = edges.filter((e) => all.some((x) => x.edge === e && this.healthy(n, x)));
+  private lbWeighted(n: NodeRT, all: TargetList): TargetList {
+    if (!all.all.length) return all;
+    const w0 = all.all[0].edge.weight;
+    let edges: EdgeRT[] | null = null;
+    for (const e of n.out) if (e.weight !== w0) edges = [];
+    if (!edges || all.all.every((x) => x.edge.weight === w0)) return w0 > 0 ? all : NO_TARGETS;
+    edges = [...new Set(all.all.filter((x) => x.edge.weight > 0).map((x) => x.edge))];
+    if (edges.length <= 1) return edges.length ? all.on(edges[0]) : NO_TARGETS;
+    const up = edges.filter((e) => {
+      const l = this.checked(n, all.on(e));
+      return l.ok.length > 0 && !l.failOpen;
+    });
     const pool = up.length ? up : edges;
     const total = pool.reduce((a, e) => a + e.weight, 0);
     let u = n.rng() * total;
@@ -1458,17 +1677,34 @@ export class Simulation {
         break;
       }
     }
-    return all.filter((x) => x.edge === pick);
+    return all.on(pick);
   }
 
-  private lbTargets(n: NodeRT, op: Op, api: string | undefined): { edge: EdgeRT; inst: Instance | null }[] {
+  /** The list with `ok` as it is now. */
+  private checked(n: NodeRT, l: TargetList): TargetList {
+    if (l.version === this.topology.version && this.now < l.until) return l;
+    l.version = this.topology.version;
+    l.until = Infinity;
+    for (const x of l.all) {
+      const s = x.inst && n.hc.get(x.inst);
+      if (s && s.ejectUntil > this.now) l.until = Math.min(l.until, s.ejectUntil);
+    }
+    l.isOk = l.all.map((x) => this.healthy(n, x));
+    // fail open: when its checks have taken out every instance, a load balancer sends to all registered ones
+    l.failOpen = !l.isOk.includes(true) && n.str('healthCheck') !== 'instant';
+    if (l.failOpen) l.isOk = l.all.map((x) => (x.inst ? x.inst.state === 'on' : !x.edge.to.down));
+    l.ok = l.all.filter((_, i) => l.isOk[i]);
+    return l;
+  }
+
+  private lbTargets(n: NodeRT, op: Op, api: string | undefined): TargetList {
     let p = n.lbSets.get(api ?? '');
-    if (!p) n.lbSets.set(api ?? '', (p = [this.lbBuild(n, READ, api), this.lbBuild(n, WRITE, api)]));
+    if (!p) n.lbSets.set(api ?? '', (p = [new TargetList(this.lbBuild(n, READ, api)), new TargetList(this.lbBuild(n, WRITE, api))]));
     return p[op === WRITE ? 1 : 0];
   }
 
-  private lbBuild(n: NodeRT, op: Op, api: string | undefined): { edge: EdgeRT; inst: Instance | null }[] {
-    const out: { edge: EdgeRT; inst: Instance | null }[] = [];
+  private lbBuild(n: NodeRT, op: Op, api: string | undefined): Target[] {
+    const out: Target[] = [];
     for (const e of n.out) {
       if (!e.carries(op, api)) continue;
       const t = e.to;
@@ -1505,16 +1741,16 @@ export class Simulation {
   private scheduleEvents(): void {
     for (const ev of this.sc.events) {
       if (ev.type === 'spike' || ev.type === 'ramp') {
-        const text = ev.type === 'spike' ? t('Traffic {m}×', { m: ev.multiplier }) : t('Traffic starts to ramp up to {m}×', { m: ev.toMultiplier });
+        const text = ev.type === 'spike' ? msg('Traffic {m}×', { m: ev.multiplier }) : msg('Traffic starts to ramp up to {m}×', { m: ev.toMultiplier });
         this.at(ev.atS * 1000, () => this.log({ type: ev.type, text }));
-        if (ev.type === 'spike' && ev.forS !== undefined) this.at((ev.atS + ev.forS) * 1000, () => this.log({ type: 'spike_end', text: t('Spike ends') }));
+        if (ev.type === 'spike' && ev.forS !== undefined) this.at((ev.atS + ev.forS) * 1000, () => this.log({ type: 'spike_end', text: msg('Spike ends') }));
         continue;
       }
       if (ev.type === 'wave') {
         this.at(ev.atS * 1000, () =>
-          this.log({ type: 'wave', text: t('Traffic starts to cycle: one cycle per {p} s, between {lo}× and {hi}×', { p: ev.periodS, lo: round(1 - ev.amplitude, 2), hi: round(1 + ev.amplitude, 2) }) }),
+          this.log({ type: 'wave', text: msg('Traffic starts to cycle: one cycle per {p} s, between {lo}× and {hi}×', { p: ev.periodS, lo: round(1 - ev.amplitude, 2), hi: round(1 + ev.amplitude, 2) }) }),
         );
-        if (ev.forS !== undefined) this.at((ev.atS + ev.forS) * 1000, () => this.log({ type: 'wave_end', text: t('Traffic cycle ends') }));
+        if (ev.forS !== undefined) this.at((ev.atS + ev.forS) * 1000, () => this.log({ type: 'wave_end', text: msg('Traffic cycle ends') }));
         continue;
       }
       if (ev.type === 'cron') {
@@ -1522,8 +1758,8 @@ export class Simulation {
         const peak = round(cronPeak(ev), 2);
         for (let k = 0; cronStart(ev, k) < Math.min(w1, this.durationMs); k++) {
           const text = ev.jitterS
-            ? t('Scheduled job fires: requests spread over {s} s, traffic up to {m}×', { s: round(ev.burstS + ev.jitterS, 2), m: peak })
-            : t('Scheduled job fires: all users send at once, traffic {m}×', { m: peak });
+            ? msg('Scheduled job fires: requests spread over {s} s, traffic up to {m}×', { s: round(ev.burstS + ev.jitterS, 2), m: peak })
+            : msg('Scheduled job fires: all users send at once, traffic {m}×', { m: peak });
           this.at(cronStart(ev, k), () => this.log({ type: 'cron', text }));
         }
         continue;
@@ -1538,7 +1774,7 @@ export class Simulation {
             if (!n.insts.length || n.insts.every((i) => i.region === R)) this.setDown(n, undefined, down, true);
             else for (const i of n.insts) if (i.region === R) this.setDown(n, i.idx, down, true);
           }
-          this.log({ type: down ? 'region_down' : 'region_up', text: down ? t('Region {r} is down ({k} components)', { r: ev.region, k: inRegion.length }) : t('Region {r} is back', { r: ev.region }) });
+          this.log({ type: down ? 'region_down' : 'region_up', text: down ? msg('Region {r} is down ({k} components)', { r: ev.region, k: inRegion.length }) : msg('Region {r} is back', { r: ev.region }) });
         };
         this.at(ev.atS * 1000, () => set(true));
         if (ev.forS !== undefined) this.at((ev.atS + ev.forS) * 1000, () => set(false));
@@ -1569,23 +1805,23 @@ export class Simulation {
         this.at(start, () => {
           inst.slowEv = ev.multiplier;
           if (this.inMeasureEdit()) n.rrDirty = true;
-          this.log({ node: n.id, type: 'slow', text: t('{name} slowed down {m}×', { name: `${n.label} ${inst.role || `#${inst.idx}`}`, m: ev.multiplier }) });
+          this.log({ node: n.id, type: 'slow', text: msg('{name} slowed down {m}×', { name: instName(inst), m: ev.multiplier }) });
         });
-        if (end !== null) this.at(end, () => { inst.slowEv = 1; if (this.inMeasureEdit()) n.rrDirty = true; this.log({ node: n.id, type: 'slow_end', text: t('{name} is back to normal speed', { name: `${n.label} ${inst.role || `#${inst.idx}`}` }) }); });
+        if (end !== null) this.at(end, () => { inst.slowEv = 1; if (this.inMeasureEdit()) n.rrDirty = true; this.log({ node: n.id, type: 'slow_end', text: msg('{name} is back to normal speed', { name: instName(inst) }) }); });
       } else if (ev.type === 'slow') {
         this.at(start, () => {
           n.slow = ev.multiplier;
           if (this.inMeasureEdit()) n.rrDirty = true;
-          this.log({ node: n.id, type: 'slow', text: t('{name} slowed down {m}×', { name: n.label, m: ev.multiplier }) });
+          this.log({ node: n.id, type: 'slow', text: msg('{name} slowed down {m}×', { name: n.label, m: ev.multiplier }) });
         });
-        if (end !== null) this.at(end, () => { n.slow = 1; if (this.inMeasureEdit()) n.rrDirty = true; this.log({ node: n.id, type: 'slow_end', text: t('{name} is back to normal speed', { name: n.label }) }); });
+        if (end !== null) this.at(end, () => { n.slow = 1; if (this.inMeasureEdit()) n.rrDirty = true; this.log({ node: n.id, type: 'slow_end', text: msg('{name} is back to normal speed', { name: n.label }) }); });
       } else if (ev.type === 'reshard') {
         if (n.kind !== 'sharded_db') continue;
         const copyS = ev.forS ?? 60;
         const load = 1 + (ev.copyLoad ?? 0.5);
         this.at(start, () => {
           for (const i of n.insts) i.copySlow = load;
-          this.log({ node: n.id, type: 'reshard', text: t('{name} starts resharding: {a} → {b} shards, copying data for {s} s (each shard {m} times slower)', { name: n.label, a: n.shardsNow, b: ev.toShards, s: copyS, m: load }) });
+          this.log({ node: n.id, type: 'reshard', text: msg('{name} starts resharding: {a} → {b} shards, copying data for {s} s (each shard {m} times slower)', { name: n.label, a: n.shardsNow, b: ev.toShards, s: copyS, m: load }) });
         });
         this.at(start + copyS * 1000, () => {
           for (const i of n.insts) i.copySlow = 1;
@@ -1599,28 +1835,28 @@ export class Simulation {
               if (p?.down) this.scheduleFailover(n, p);
             }
           }
-          this.log({ node: n.id, type: 'reshard_done', text: t('{name} switched to {b} shards', { name: n.label, b: ev.toShards }) });
+          this.log({ node: n.id, type: 'reshard_done', text: msg('{name} switched to {b} shards', { name: n.label, b: ev.toShards }) });
         });
       } else if (ev.type === 'pause') {
         n.pauses.push({ t0: start, t1: end ?? Infinity, every: ev.everyS * 1000, ms: ev.pauseMs });
         this.at(start, () =>
-          this.log({ node: n.id, type: 'pause', text: t('{name} starts periodic GC pauses: {ms} ms every {e} s', { name: n.label, e: ev.everyS, ms: ev.pauseMs }) }),
+          this.log({ node: n.id, type: 'pause', text: msg('{name} starts periodic GC pauses: {ms} ms every {e} s', { name: n.label, e: ev.everyS, ms: ev.pauseMs }) }),
         );
-        if (end !== null) this.at(end, () => this.log({ node: n.id, type: 'pause_end', text: t('{name} stops GC pauses', { name: n.label }) }));
+        if (end !== null) this.at(end, () => this.log({ node: n.id, type: 'pause_end', text: msg('{name} stops GC pauses', { name: n.label }) }));
       } else if (ev.type === 'errors' && ev.instance !== undefined) {
         const inst = n.insts[ev.instance];
         if (!inst) continue;
         this.at(start, () => {
           inst.errOverride = ev.rate;
-          this.log({ node: n.id, type: 'errors', text: t('{name} error rate at {p}%', { name: `${n.label} ${inst.role || `#${inst.idx}`}`, p: Math.round(ev.rate * 100) }) });
+          this.log({ node: n.id, type: 'errors', text: msg('{name} error rate at {p}%', { name: instName(inst), p: Math.round(ev.rate * 100) }) });
         });
-        if (end !== null) this.at(end, () => { inst.errOverride = null; this.log({ node: n.id, type: 'errors_end', text: t('{name} error rate recovers', { name: `${n.label} ${inst.role || `#${inst.idx}`}` }) }); });
+        if (end !== null) this.at(end, () => { inst.errOverride = null; this.log({ node: n.id, type: 'errors_end', text: msg('{name} error rate recovers', { name: instName(inst) }) }); });
       } else if (ev.type === 'errors') {
         this.at(start, () => {
           n.errOverride = ev.rate;
-          this.log({ node: n.id, type: 'errors', text: t('{name} error rate at {p}%', { name: n.label, p: Math.round(ev.rate * 100) }) });
+          this.log({ node: n.id, type: 'errors', text: msg('{name} error rate at {p}%', { name: n.label, p: Math.round(ev.rate * 100) }) });
         });
-        if (end !== null) this.at(end, () => { n.errOverride = null; this.log({ node: n.id, type: 'errors_end', text: t('{name} error rate recovers', { name: n.label }) }); });
+        if (end !== null) this.at(end, () => { n.errOverride = null; this.log({ node: n.id, type: 'errors_end', text: msg('{name} error rate recovers', { name: n.label }) }); });
       }
     }
   }
@@ -1639,6 +1875,7 @@ export class Simulation {
     let w0: number[] = [];
     const apply = (f: number) => {
       edges.forEach((e, i) => (e.weight = w0[i] + (ev.weight - w0[i]) * f));
+      this.topology.version++;
       if (this.inMeasureEdit()) from.rrDirty = true;
       // a client's API mix counts only APIs its edges with a positive weight carry
       if (from.kind === 'client') this.buildApiMix();
@@ -1648,12 +1885,12 @@ export class Simulation {
     this.at(start, () => this.at(this.now, () => {
       // from the weights at the start (an earlier shift may have changed them)
       w0 = edges.map((e) => e.weight);
-      this.log({ node: from.id, type: 'shift', text: over > 0 ? t('Traffic shift: {from} → {to} moves to weight {w} over {s} s', { from: from.label, to: edges[0].to.label, s: round(over / 1000, 2), w: ev.weight }) : t('Traffic shift: {from} → {to} now has weight {w}', { from: from.label, to: edges[0].to.label, w: ev.weight }) });
+      this.log({ node: from.id, type: 'shift', text: over > 0 ? msg('Traffic shift: {from} → {to} moves to weight {w} over {s} s', { from: from.label, to: edges[0].to.label, s: round(over / 1000, 2), w: ev.weight }) : msg('Traffic shift: {from} → {to} now has weight {w}', { from: from.label, to: edges[0].to.label, w: ev.weight }) });
       if (over <= 0) return apply(1);
       for (let k = 1; k * SHIFT_STEP_MS < over; k++) this.at(start + k * SHIFT_STEP_MS, () => apply((k * SHIFT_STEP_MS) / over));
       this.at(start + over, () => {
         apply(1);
-        this.log({ node: from.id, type: 'shift_end', text: t('Traffic shift done: {from} → {to} has weight {w}', { from: from.label, to: edges[0].to.label, w: ev.weight }) });
+        this.log({ node: from.id, type: 'shift_end', text: msg('Traffic shift done: {from} → {to} has weight {w}', { from: from.label, to: edges[0].to.label, w: ev.weight }) });
       });
     }));
   }
@@ -1675,7 +1912,7 @@ export class Simulation {
     const prev = new Map<Instance, { slow: number; err: number }>();
     const crashed = new Set<Instance>();
     let stopped = false;
-    const where = ev.node !== undefined ? targets[0].label : t('every server ({k} components)', { k: targets.length });
+    const where = ev.node !== undefined ? targets[0].label : msg('every server ({k} components)', { k: targets.length });
     const update = (n: NodeRT, inst: Instance): void => {
       if (inst.rollout === roll) return;
       inst.touch(this.now);
@@ -1716,13 +1953,13 @@ export class Simulation {
       this.log({
         ...(ev.node !== undefined ? { node: ev.node } : {}),
         type: w === 1 ? 'rollout' : 'rollout_wave',
-        text: waves > 1 ? t('New version to {where}: wave {w}/{n}, {k} instances updated ({total} in all)', { where, w, n: waves, k, total: updated.length }) : t('New version to {where}: all {k} instances updated at once', { where, k }),
+        text: waves > 1 ? msg('New version to {where}: wave {w}/{n}, {k} instances updated ({total} in all)', { where, w, n: waves, k, total: updated.length }) : msg('New version to {where}: all {k} instances updated at once', { where, k }),
       });
       const done = (): void => {
         if (this.inMeasureEdit()) for (const n of targets) n.rrDirty = true;
         // the new version stays; the rollout is over, so a later one can update these instances again
         for (const inst of updated) if (inst.rollout === roll) inst.rollout = null;
-        this.log({ ...(ev.node !== undefined ? { node: ev.node } : {}), type: 'rollout_done', text: t('Deploy done: {k} instances of {where} run the new version', { where, k: updated.length }) });
+        this.log({ ...(ev.node !== undefined ? { node: ev.node } : {}), type: 'rollout_done', text: msg('Deploy done: {k} instances of {where} run the new version', { where, k: updated.length }) });
       };
       // the last wave without a check has nothing to wait for
       if (w === waves && ev.haltAt === undefined) return done();
@@ -1738,7 +1975,7 @@ export class Simulation {
             this.log({
               ...(ev.node !== undefined ? { node: ev.node } : {}),
               type: 'rollback',
-              text: t('The new version failed {p}%, above {h}%: rolled back {k} instances automatically and stopped the deploy (wave {w}/{n})', { p: Math.round(share * 100), h: Math.round(ev.haltAt * 100), k: updated.length, w, n: waves }),
+              text: msg('The new version failed {p}%, above {h}%: rolled back {k} instances automatically and stopped the deploy (wave {w}/{n})', { p: Math.round(share * 100), h: Math.round(ev.haltAt * 100), k: updated.length, w, n: waves }),
             });
             return;
           }
@@ -1777,7 +2014,7 @@ export class Simulation {
     const pair = a < b ? `${a}|${b}` : `${b}|${a}`;
     this.at(ev.atS * 1000, () => {
       this.cuts.set(pair, (this.cuts.get(pair) ?? 0) + 1);
-      this.log({ type: 'partition', text: t('Network partition: the network between regions {a} and {b} is cut', { a, b }) });
+      this.log({ type: 'partition', text: msg('Network partition: the network between regions {a} and {b} is cut', { a, b }) });
       for (const n of this.nodes) {
         if ((n.kind !== 'database' && n.kind !== 'sharded_db') || n.str('failover') !== 'auto' || n.num('replicaApplyRatio') <= 0) continue;
         const per = 1 + n.num('replicas');
@@ -1790,7 +2027,7 @@ export class Simulation {
           const stale = () => primary.down || !this.isPrimary(n, primary) || !!n.zombie[s] || !n.insts.slice(s * per, s * per + per).some((i) => this.cut(primary.region, i.region));
           const decide = (): void => {
             if (stale()) return;
-            this.control(n, t('failover'), splitOver);
+            this.control(n, msg('failover'), splitOver);
             // blind (the control call failed): look again after another failoverS
             if (n.out.some((e) => e.on === 'control')) this.at(this.now + n.num('failoverS') * 1000, decide);
           };
@@ -1814,7 +2051,7 @@ export class Simulation {
     this.at((ev.atS + ev.forS) * 1000, () => {
       this.cuts.set(pair, (this.cuts.get(pair) ?? 1) - 1);
       if (!this.cuts.get(pair)) this.cuts.delete(pair);
-      this.log({ type: 'partition_end', text: t('Network partition over: regions {a} and {b} are connected again', { a, b }) });
+      this.log({ type: 'partition_end', text: msg('Network partition over: regions {a} and {b} are connected again', { a, b }) });
       for (const n of this.nodes) {
         n.zombie.forEach((z, s) => {
           if (!z) return;
@@ -1826,8 +2063,8 @@ export class Simulation {
             type: 'divergence',
             count: z.writes,
             text: z.writes
-              ? t('{name}: the old primary took {k} writes during the partition that the new primary does not have; the data diverged', { name: n.label, k: z.writes })
-              : t('{name}: the old primary took no writes during the partition; no divergence', { name: n.label }),
+              ? msg('{name}: the old primary took {k} writes during the partition that the new primary does not have; the data diverged', { name: n.label, k: z.writes * this.scalePlan.k })
+              : msg('{name}: the old primary took no writes during the partition; no divergence', { name: n.label }),
           });
         });
       }
@@ -1864,11 +2101,11 @@ export class Simulation {
       if (down) {
         // crash: queued and in-flight requests fail now; their later completions are ignored
         this.purgeExpired(inst);
-        for (const job of inst.q.drain()) this.failJob(inst, job, 'down');
-        for (const job of [...inst.inflight, ...inst.detached]) {
+        for (const job of inst.q.drain()) this.failJob(job, 'down');
+        for (const job of [...inst.inflight.all(), ...inst.detached]) {
           job.dead = true;
           job.waitCalls = 0;
-          this.failJob(inst, job, 'down');
+          this.failJob(job, 'down');
         }
         inst.inflight.clear();
         inst.detached.clear();
@@ -1890,8 +2127,8 @@ export class Simulation {
     // a function that is back starts environments for the messages that waited (pull() needs one)
     if (instance === undefined && !down && changed && !n.down && n.kind === 'function') for (const f of n.fnQueues) this.dispatch(f.qs);
     if (quiet || !changed) return;
-    const who = instance === undefined ? n.label : `${n.label} ${n.insts[instance]?.role || `#${instance}`}`;
-    this.log({ node: n.id, type: down ? 'down' : 'up', text: down ? t('{name} goes down', { name: who }) : t('{name} is back up', { name: who }) });
+    const who = instance === undefined ? n.label : phrase([n.label, n.insts[instance]?.role || `#${instance}`], ' ');
+    this.log({ node: n.id, type: down ? 'down' : 'up', text: down ? msg('{name} goes down', { name: who }) : msg('{name} is back up', { name: who }) });
   }
 
   // -------------------------------------------------------------------------------------------
@@ -1931,7 +2168,7 @@ export class Simulation {
       const active = n.insts.filter((x) => x.state === 'on').length;
       n.peakActive = Math.max(n.peakActive, active);
       const vars = { name: n.label, k: ok.length, total: active, s: warmS };
-      this.log({ node: n.id, type: 'scale_ready', text: warm ? t('{name}: {k} new instances online, {total} total, new instances warm up for {s} s', vars) : t('{name}: {k} new instances online, {total} total', vars) });
+      this.log({ node: n.id, type: 'scale_ready', text: warm ? msg('{name}: {k} new instances online, {total} total, new instances warm up for {s} s', vars) : msg('{name}: {k} new instances online, {total} total', vars) });
     };
     if (!boots.length) return ready(live);
     const ok: Instance[] = [];
@@ -1945,7 +2182,7 @@ export class Simulation {
       n.bootFails += retry.length;
       // bootS 0 would retry at the same instant, again and again: wait at least a second
       const bootS = Math.max(1, n.num('bootS'));
-      this.log({ node: n.id, type: 'boot_fail', text: t('{name}: {k} instances failed to boot (a component called at boot did not answer); booting again in {s} s', { name: n.label, k: retry.length, s: bootS }) });
+      this.log({ node: n.id, type: 'boot_fail', text: msg('{name}: {k} instances failed to boot (a component called at boot did not answer); booting again in {s} s', { name: n.label, k: retry.length, s: bootS }) });
       this.at(this.now + bootS * 1000, () => this.bootUp(n, retry));
     };
     for (const i of live) {
@@ -1968,7 +2205,7 @@ export class Simulation {
    * The node's controller (autoscaler, failover, DNS health checks) first asks its control edges
    * (its metrics or coordination service). When one fails it is blind: it does not act this time.
    */
-  private control(n: NodeRT, what: string, act: () => void): void {
+  private control(n: NodeRT, what: EngineText, act: () => void): void {
     const ctl = n.out.filter((e) => e.on === 'control');
     if (!ctl.length) return act();
     let left = ctl.length;
@@ -1982,7 +2219,7 @@ export class Simulation {
         if (ok) {
           if (n.blind) {
             n.blind = false;
-            this.log({ node: n.id, type: 'control_back', text: t('{name} can see its metrics again ({what})', { name: n.label, what }) });
+            this.log({ node: n.id, type: 'control_back', text: msg('{name} can see its metrics again ({what})', { name: n.label, what }) });
           }
           act();
           return;
@@ -1990,14 +2227,14 @@ export class Simulation {
         n.blindChecks++;
         if (!n.blind) {
           n.blind = true;
-          this.log({ node: n.id, type: 'control_lost', text: t('{name} cannot see its metrics (a call for {what} failed): it does not act', { name: n.label, what }) });
+          this.log({ node: n.id, type: 'control_lost', text: msg('{name} cannot see its metrics (a call for {what} failed): it does not act', { name: n.label, what }) });
         }
       }, undefined, undefined, true);
     }
   }
 
   private scale(n: NodeRT): void {
-    this.control(n, t('Autoscaling'), () => this.scaleNow(n));
+    this.control(n, msg('Autoscaling'), () => this.scaleNow(n));
   }
 
   private scaleNow(n: NodeRT): void {
@@ -2049,7 +2286,7 @@ export class Simulation {
       if (!launched.length) return;
       n.launches += launched.length;
       const bootS = n.num('bootS');
-      this.log({ node: n.id, type: 'scale_out', text: t('{name} busy {p}%, adding {k} instances (online in {s} s)', { name: n.label, p: pct, k: launched.length, s: bootS }) });
+      this.log({ node: n.id, type: 'scale_out', text: msg('{name} busy {p}%, adding {k} instances (online in {s} s)', { name: n.label, p: pct, k: launched.length, s: bootS }) });
       this.at(this.now + bootS * 1000, () => this.bootUp(n, launched));
     } else if (keep < ready && booting === 0) {
       // retire down to the most the window wanted, newest instances first
@@ -2061,7 +2298,7 @@ export class Simulation {
         v.state = 'retiring';
       }
       n.retires += victims.length;
-      this.log({ node: n.id, type: 'scale_in', text: t('{name} {p}% busy, removing {n} (leaving {k})', { name: n.label, p: pct, n: victims.length, k: ready - victims.length }) });
+      this.log({ node: n.id, type: 'scale_in', text: msg('{name} {p}% busy, removing {n} (leaving {k})', { name: n.label, p: pct, n: victims.length, k: ready - victims.length }) });
       for (const v of victims) this.maybeRetired(v);
     }
   }
@@ -2074,7 +2311,7 @@ export class Simulation {
     inst.warmUntil = 0;
   }
 
-  private log(e: Omit<TimelineEvent, 't'>): void {
+  private log(e: Omit<TimelineEvent<EngineText>, 't'>): void {
     this.timeline.push({ t: this.now / 1000, ...e });
   }
 
@@ -2085,14 +2322,19 @@ export class Simulation {
     this.q.push(t, f);
   }
 
+  /** An event a fixed `delay` from now: cheaper than at(), and the hot paths use it with a shared action. */
+  private after(lane: Lane, delay: number, f: Action, arg: unknown): number {
+    return this.q.pushLane(lane, this.now + delay, f, arg);
+  }
+
   /** Advance the simulation to time `tMs` (or to the end). */
   runUntil(tMs: number): void {
     const limit = Math.min(tMs, this.endMs);
     const q = this.q;
     while (!this.done && q.peekTime() <= limit) {
-      const e = q.pop()!;
-      this.now = e.t;
-      e.f();
+      this.now = q.next();
+      const f = q.action;
+      if (f !== null) f(q.arg);
       if (++this.events >= this.maxEvents) {
         this.truncated = true;
         this.finish();
@@ -2191,11 +2433,18 @@ export class Simulation {
       }
     }
     if (t >= this.durationMs) return;
-    this.at(t, () => {
-      this.spawn();
-      this.scheduleArrival(this.now);
-    });
+    this.q.push(t, this.onArrival);
   }
+
+  private onArrival = (): void => {
+    this.spawn();
+    this.scheduleArrival(this.now);
+  };
+
+  private onClientTimeout = (arg: unknown): void => {
+    const req = arg as Req;
+    this.settle(req, this.byId.get(req.client)!, FAILED.timeout);
+  };
 
   private pickClient(): NodeRT {
     if (this.clients.length === 1) return this.clients[0];
@@ -2233,7 +2482,7 @@ export class Simulation {
     this.g.offered++;
     if (this.sentInMeasure(req.t0)) this.gTot.offered++;
     client.w.arrivals++;
-    this.at(this.now + this.sc.clientTimeoutMs, () => this.settle(req, client, { ok: false, reason: 'timeout' }));
+    req.timer = this.after(this.clientLane, this.sc.clientTimeoutMs, this.onClientTimeout, req);
     // the design names its APIs, and no edge of this client carries one: nowhere to send it (like a client without edges)
     if (!api && this.apis.length) this.settle(req, client, { ok: true });
     else this.forwardOne(client, req, cls, (o) => this.settle(req, client, o));
@@ -2265,6 +2514,7 @@ export class Simulation {
   private settle(req: Req, client: NodeRT, o: Outcome): void {
     if (req.settled) return;
     req.settled = true;
+    if (req.timer !== undefined && req.timer >= 0) this.q.cancel(this.clientLane, req.timer);
     const lat = this.now - req.t0;
     const measured = this.sentInMeasure(req.t0);
     if (measured && req.api !== undefined) {
@@ -2311,7 +2561,7 @@ export class Simulation {
       inst.touch(this.now);
       inst.waitSlots++;
     }
-    job.waitCalls = (job.waitCalls ?? 0) + 1;
+    job.waitCalls++;
   }
 
   private endJobWait(inst: Instance, job: Job): void {
@@ -2328,235 +2578,282 @@ export class Simulation {
    * the caller's instance (its bulkhead is per instance); without it the limit is for the whole edge.
    */
   private callEdge(edge: EdgeRT, req: Req, op: Op, done: Done, route?: Route, from?: Instance, noFallback = false, callerJob?: Job): void {
+    const c = new Call(edge, req, op, done, route, from ?? null, noFallback);
     // Measure cross-window edge wait and per-slot waiting time (skip side calls, fire-and-forget fills, and async outbox relays).
     if (!edge.side && op !== CACHE_SET && (from !== undefined || !edge.from.insts.length)) {
-      const t0 = this.now;
+      c.waiting = true;
+      c.t0 = this.now;
       edge.waitPending++;
-      edge.waitStartSum += t0;
-      const trackJob = from && callerJob ? callerJob : undefined;
-      if (from && trackJob) this.beginJobWait(from, trackJob);
-      let settledWait = false;
-      const origDone = done;
-      done = (o) => {
-        if (!settledWait) {
-          settledWait = true;
-          const effStart = Math.max(t0, this.windowStart);
-          edge.wWaitMs += Math.max(0, this.now - effStart);
-          edge.waitPending--;
-          if (edge.waitPending === 0) edge.waitStartSum = 0;
-          else edge.waitStartSum -= effStart;
-          if (from && trackJob) this.endJobWait(from, trackJob);
-        }
-        origDone(o);
-      };
+      edge.waitStartSum += this.now;
+      if (from && callerJob) {
+        c.job = callerJob;
+        this.beginJobWait(from, callerJob);
+      }
     }
-    let attempt = 0;
-    let reserved: number | null = null; // retry-budget second of the retry waiting for its backoff
-    const caller = from ?? null;
-    // the final failure: with a fallback the caller answers anyway, with a degraded response
-    const fail = (o: Outcome): void => {
-      if (!o.ok && edge.fallback && !noFallback && !(req.deadline !== undefined && this.now >= req.deadline)) {
-        edge.w.fallbacks++;
-        done({ ok: true, degraded: true, fellBack: true });
-      } else done(o.fellBack ? { ...o, fellBack: undefined } : o);
-    };
-    const go = (): void => {
-      // the client has given up: with a propagated deadline nobody sends (or re-sends) for it
-      if (req.deadline !== undefined && this.now >= req.deadline) {
-        if (reserved !== null) edge.refundRetry(reserved);
-        reserved = null;
-        done({ ok: false, reason: 'timeout' });
-        return;
-      }
-      // bulkhead: the caller already has its limit of calls in flight over this edge
-      if (edge.bulkhead > 0 && (edge.inUse.get(caller) ?? 0) >= edge.bulkhead) {
-        if (reserved !== null) edge.refundRetry(reserved);
-        reserved = null;
-        edge.w.bulkhead++;
-        edge.from.w.origin.bulkhead++;
-        fail({ ok: false, reason: 'bulkhead' });
-        return;
-      }
-      // adaptive throttling: the caller rejects the call itself, without sending it
-      if (edge.throttle(this.now)) {
-        if (reserved !== null) edge.refundRetry(reserved);
-        reserved = null;
-        edge.w.throttled++;
-        edge.from.w.origin.throttled++;
-        fail({ ok: false, reason: 'throttled' });
-        return;
-      }
-      attempt++;
-      if (attempt === 1) edge.noteFirst(this.now);
-      else edge.w.retries++; // counted when sent: a retry the deadline cancelled is not a call
-      if (reserved !== null) edge.sendRetry(reserved, this.now);
-      reserved = null;
-      edge.w.calls++;
-      edge.w.attempts++;
-      if (op === READ) edge.w.read++;
-      else if (op === WRITE) edge.w.write++;
-      let settled = false;
-      // adaptive throttling counts a call when its answer is known, or after THROTTLE_HUNG_MS without one
-      let hung = false;
-      // a propagated deadline caps every hop's wait at the time the client gives up
-      const wait = req.deadline === undefined ? edge.timeoutMs : Math.min(edge.timeoutMs > 0 ? edge.timeoutMs : Infinity, req.deadline - this.now);
-      // no timer when the call surely settles (reply or timeout) before THROTTLE_HUNG_MS
-      if (edge.throttleK > 0 && !(wait > 0 && wait <= THROTTLE_HUNG_MS)) {
-        this.at(this.now + THROTTLE_HUNG_MS, () => {
-          if (settled) return;
-          hung = true;
-          edge.noteHung(this.now);
-        });
-      }
-      // One attempt is one copy, or two with hedging. Each copy holds the caller's connection until
-      // the attempt settles (a reply is accepted, or the caller gives up).
-      type Copy = { inst: Instance | null; open: boolean; replied: boolean; conn: boolean };
-      const copies: Copy[] = [];
-      let timedOut = false;
-      const close = (c: Copy): void => {
-        if (!c.open) return;
-        c.open = false;
-        if (edge.bulkhead > 0) edge.inUse.set(caller, edge.inUse.get(caller)! - 1);
-        // keep-alive: the connection waits for the next call (a timed-out call's connection is reset)
-        if (c.conn && edge.keepAlive && !timedOut) {
-          const pool = edge.idle.get(caller);
-          if (pool) pool.push(this.now);
-          else edge.idle.set(caller, [this.now]);
-        }
-        route?.settle(c.inst);
-      };
-      const hop: TraceHop | undefined = req.trace
-        ? { edge: edge.id, from: edge.from.id, to: edge.to.id, op: opName(op), tSend: this.now }
-        : undefined;
-      if (hop) req.trace!.push(hop);
-      const finish = (o: Outcome, by: Copy | null): void => {
-        if (settled) return;
-        settled = true;
-        for (const c of copies) close(c);
-        if (hop) {
-          hop.tDone = this.now;
-          hop.ok = o.ok;
-          if (!o.ok) hop.reason = o.reason;
-          if (o.hit !== undefined) hop.hit = o.hit;
-        }
-        edge.noteResult(this.now, o.ok, hung);
-        // passive health checking: the copy that answered, or every copy still out when the caller gave up
-        if (by) route?.report?.(by.inst, o);
-        else for (const c of copies) if (!c.replied) route?.report?.(c.inst, o);
-        if (o.ok) edge.w.ok++;
-        else edge.w.fail++;
-        // no retry after the propagated deadline, or when the retry budget is used up
-        const want = !o.ok && attempt <= edge.retries && o.reason !== 'rate_limited' && o.reason !== 'shed' && o.reason !== 'circuit_open' && o.reason !== 'throttled' && o.reason !== 'bulkhead'
-          && !(req.deadline !== undefined && this.now >= req.deadline);
-        const sec = want ? edge.takeRetry(this.now) : false;
-        if (want && sec === false) edge.w.denied++;
-        if (sec !== false) {
-          reserved = sec;
-          const cap = edge.backoffMs * Math.pow(2, attempt - 1);
-          this.pending++;
-          this.at(this.now + edge.rng() * cap, () => {
-            this.pending--;
-            go();
-          });
-        } else fail(o);
-      };
-      if (wait > 0)
-        this.at(this.now + wait, () => {
-          if (settled) return;
-          timedOut = true;
-          finish({ ok: false, reason: 'timeout' }, null);
-        });
-      const send = (hedge: boolean): void => {
-        if (edge.bulkhead > 0) edge.inUse.set(caller, (edge.inUse.get(caller) ?? 0) + 1);
-        // the load balancer picks (and counts) the instance when it sends, not when the request lands
-        const c: Copy = { inst: route ? route.pick(hedge ? copies[0].inst : undefined) : null, open: true, replied: false, conn: edge.connectMs > 0 };
-        copies.push(c);
-        // a new connection first does its handshakes; an idle one that is still open is reused
-        let connect = 0;
-        if (c.conn) {
-          const pool = edge.idle.get(caller);
-          let reuse = false;
-          while (pool?.length) {
-            if (this.now - pool.pop()! < edge.idleMs) {
-              reuse = true;
-              break;
-            }
-            // the newest idle one is too old: so are the rest
-            pool.length = 0;
-          }
-          if (!reuse) {
-            connect = edge.connectMs;
-            edge.w.connects++;
-          }
-        }
-        this.pending++;
-        this.at(this.now + edge.latency + connect, () => {
-          this.pending--;
-          if (hop && !hedge) hop.tArrive = this.now;
-          // a copy that answers after the attempt settled: late when the caller timed out (already
-          // reported as a timeout); otherwise a hedge loser, reported to passive health checking only
-          const lost = (o: Outcome): void => {
-            if (c.replied) return;
-            c.replied = true;
-            if (timedOut) edge.w.late++;
-            else route?.report?.(c.inst, o);
-          };
-          // back: the trip home. A fan-out's copies each travel back on their own (in scatter): 0 here
-          const reply = (out: Outcome, back = edge.latency): void => {
-            // the regions this reply crosses: checked again when it arrives, and not passed further up
-            let o = out;
-            let cross: [string, string] | undefined;
-            if (o.cross) {
-              cross = o.cross;
-              const { cross: _, ...rest } = o;
-              o = rest;
-            }
-            if (settled) {
-              lost(o);
-              return;
-            }
-            // a fan-out copy's trace keeps the time the callee answered (set when its work ended)
-            if (hop && !hedge && (back > 0 || hop.tReply === undefined)) hop.tReply = this.now;
-            this.pending++;
-            this.at(this.now + back, () => {
-              this.pending--;
-              // a partition that started while the reply travelled back: it is lost (the caller times out)
-              if (cross && this.cut(cross[0], cross[1])) return;
-              // the reply travelled back after the attempt settled (a hedge loser is not late)
-              if (settled) {
-                lost(o);
-                return;
-              }
-              c.replied = true;
-              // a failed copy while the other is still out: wait for the other one
-              if (!o.ok && copies.some((x) => !x.replied)) {
-                route?.report?.(c.inst, o);
-                close(c);
-                return;
-              }
-              if (hedge && o.ok) edge.w.hedgeWins++;
-              finish(o, c);
-            });
-          };
-          if (edge.fanout > 1) this.scatter(edge, req, op, (o) => reply(o, 0), hop, reply);
-          else this.handle(edge.to, req, op, reply, c.inst ?? undefined, hedge ? undefined : hop, edge);
-        });
-      };
-      send(false);
-      // hedging: a read with no reply after hedgeMs gets a second copy (writes are not idempotent)
-      if (edge.hedgeMs > 0 && op === READ && (wait <= 0 || edge.hedgeMs < wait)) {
-        this.at(this.now + edge.hedgeMs, () => {
-          if (settled || copies.length > 1 || copies[0].replied) return;
-          if (edge.bulkhead > 0 && (edge.inUse.get(caller) ?? 0) >= edge.bulkhead) return;
-          edge.w.hedges++;
-          edge.w.calls++;
-          edge.w.read++;
-          send(true);
-        });
-      }
-    };
-    go();
+    this.tryCall(c);
   }
+
+  /** The call is over: stop measuring the caller's wait, and answer it. */
+  private endCall(c: Call, o: Outcome): void {
+    if (c.waiting) {
+      c.waiting = false;
+      const edge = c.edge;
+      const effStart = Math.max(c.t0, this.windowStart);
+      edge.wWaitMs += Math.max(0, this.now - effStart);
+      edge.waitPending--;
+      if (edge.waitPending === 0) edge.waitStartSum = 0;
+      else edge.waitStartSum -= effStart;
+      if (c.job) this.endJobWait(c.caller!, c.job);
+    }
+    c.done(o);
+  }
+
+  /** The last attempt is over. A failure: with a fallback the caller answers anyway, with a degraded response. */
+  private answerCall(c: Call, o: Outcome): void {
+    const { edge, req } = c;
+    if (!o.ok && edge.fallback && !c.noFallback && !(req.deadline !== undefined && this.now >= req.deadline)) {
+      edge.w.fallbacks++;
+      this.endCall(c, FELL_BACK);
+    } else this.endCall(c, o.fellBack ? { ...o, fellBack: undefined } : o);
+  }
+
+  /** The retry that waited is not sent: its budget is given back. */
+  private dropRetry(c: Call): void {
+    if (c.reserved !== null) c.edge.refundRetry(c.reserved);
+    c.reserved = null;
+  }
+
+  /** Send the next attempt, unless the caller has a reason not to. */
+  private tryCall(c: Call): void {
+    const { edge, req, op, caller } = c;
+    // the client has given up: with a propagated deadline nobody sends (or re-sends) for it
+    if (req.deadline !== undefined && this.now >= req.deadline) {
+      this.dropRetry(c);
+      this.endCall(c, FAILED.timeout);
+      return;
+    }
+    // bulkhead: the caller already has its limit of calls in flight over this edge
+    if (edge.bulkhead > 0 && (edge.inUse.get(caller) ?? 0) >= edge.bulkhead) {
+      this.dropRetry(c);
+      edge.w.bulkhead++;
+      edge.from.w.origin.bulkhead++;
+      this.answerCall(c, FAILED.bulkhead);
+      return;
+    }
+    // adaptive throttling: the caller rejects the call itself, without sending it
+    if (edge.throttle(this.now)) {
+      this.dropRetry(c);
+      edge.w.throttled++;
+      edge.from.w.origin.throttled++;
+      this.answerCall(c, FAILED.throttled);
+      return;
+    }
+    c.attempt++;
+    if (c.attempt === 1) edge.noteFirst(this.now);
+    else edge.w.retries++; // counted when sent: a retry the deadline cancelled is not a call
+    if (c.reserved !== null) edge.sendRetry(c.reserved, this.now);
+    c.reserved = null;
+    edge.w.calls++;
+    edge.w.attempts++;
+    if (op === READ) edge.w.read++;
+    else if (op === WRITE) edge.w.write++;
+    const hop: TraceHop | undefined = req.trace
+      ? { edge: edge.id, from: edge.from.id, to: edge.to.id, op: opName(op), tSend: this.now }
+      : undefined;
+    const a = new Attempt(c, hop);
+    // a propagated deadline caps every hop's wait at the time the client gives up
+    const wait = req.deadline === undefined ? edge.timeoutMs : Math.min(edge.timeoutMs > 0 ? edge.timeoutMs : Infinity, req.deadline - this.now);
+    // no timer when the call surely settles (reply or timeout) before THROTTLE_HUNG_MS
+    if (edge.throttleK > 0 && !(wait > 0 && wait <= THROTTLE_HUNG_MS)) {
+      this.at(this.now + THROTTLE_HUNG_MS, () => {
+        if (a.settled) return;
+        a.hung = true;
+        edge.noteHung(this.now);
+      });
+    }
+    if (hop) req.trace!.push(hop);
+    if (wait > 0) {
+      if (wait === edge.timeoutMs) a.timer = this.after(edge.timeoutLane, wait, this.onAttemptTimeout, a);
+      else this.q.push(this.now + wait, this.onAttemptTimeout, a);
+    }
+    this.sendCopy(a, false);
+    // hedging: a read with no reply after hedgeMs gets a second copy (writes are not idempotent)
+    if (edge.hedgeMs > 0 && op === READ && (wait <= 0 || edge.hedgeMs < wait)) {
+      this.at(this.now + edge.hedgeMs, () => {
+        if (a.settled || a.second || a.first!.replied) return;
+        if (edge.bulkhead > 0 && (edge.inUse.get(caller) ?? 0) >= edge.bulkhead) return;
+        edge.w.hedges++;
+        edge.w.calls++;
+        edge.w.read++;
+        this.sendCopy(a, true);
+      });
+    }
+  }
+
+  private onRetry = (arg: unknown): void => {
+    this.pending--;
+    this.tryCall(arg as Call);
+  };
+
+  private onAttemptTimeout = (arg: unknown): void => {
+    const a = arg as Attempt;
+    if (a.settled) return;
+    a.timedOut = true;
+    this.settleAttempt(a, FAILED.timeout, null);
+  };
+
+  /** Give the copy's connection back. */
+  private closeCopy(p: Copy): void {
+    if (!p.open) return;
+    p.open = false;
+    const { edge, caller, route } = p.at.call;
+    if (edge.bulkhead > 0) edge.inUse.set(caller, edge.inUse.get(caller)! - 1);
+    // keep-alive: the connection waits for the next call (a timed-out call's connection is reset)
+    if (p.conn && edge.keepAlive && !p.at.timedOut) {
+      const pool = edge.idle.get(caller);
+      if (pool) pool.push(this.now);
+      else edge.idle.set(caller, [this.now]);
+    }
+    if (route) this.routeSettle(p.inst);
+  }
+
+  /** The attempt has its outcome, from the copy `by` (null: no reply in time): retry, or answer the caller. */
+  private settleAttempt(a: Attempt, o: Outcome, by: Copy | null): void {
+    if (a.settled) return;
+    a.settled = true;
+    const c = a.call;
+    const { edge, req, route } = c;
+    if (a.timer >= 0) this.q.cancel(edge.timeoutLane, a.timer);
+    this.closeCopy(a.first!);
+    if (a.second) this.closeCopy(a.second);
+    const hop = a.hop;
+    if (hop) {
+      hop.tDone = this.now;
+      hop.ok = o.ok;
+      if (!o.ok) hop.reason = o.reason;
+      if (o.hit !== undefined) hop.hit = o.hit;
+    }
+    edge.noteResult(this.now, o.ok, a.hung);
+    // passive health checking: the copy that answered, or every copy still out when the caller gave up
+    if (route) {
+      if (by) this.routeReport(route, by.inst, o);
+      else {
+        if (!a.first!.replied) this.routeReport(route, a.first!.inst, o);
+        if (a.second && !a.second.replied) this.routeReport(route, a.second.inst, o);
+      }
+    }
+    if (o.ok) {
+      edge.w.ok++;
+      this.answerCall(c, o);
+      return;
+    }
+    edge.w.fail++;
+    // no retry after the propagated deadline, or when the retry budget is used up
+    const want = c.attempt <= edge.retries && o.reason !== 'rate_limited' && o.reason !== 'shed' && o.reason !== 'circuit_open' && o.reason !== 'throttled' && o.reason !== 'bulkhead'
+      && !(req.deadline !== undefined && this.now >= req.deadline);
+    const sec = want ? edge.takeRetry(this.now) : false;
+    if (want && sec === false) edge.w.denied++;
+    if (sec !== false) {
+      c.reserved = sec;
+      const cap = edge.backoffMs * Math.pow(2, c.attempt - 1);
+      this.pending++;
+      this.q.push(this.now + edge.rng() * cap, this.onRetry, c);
+    } else this.answerCall(c, o);
+  }
+
+  private sendCopy(a: Attempt, hedge: boolean): void {
+    const { edge, caller, route } = a.call;
+    if (edge.bulkhead > 0) edge.inUse.set(caller, (edge.inUse.get(caller) ?? 0) + 1);
+    // the load balancer picks (and counts) the instance when it sends, not when the request lands
+    const p = new Copy(a, route ? this.routePick(route, hedge ? a.first!.inst : null) : null, hedge, edge.connectMs > 0);
+    if (hedge) a.second = p;
+    else a.first = p;
+    this.pending++;
+    // a new connection first does its handshakes; an idle one that is still open is reused
+    if (p.conn && !this.reuseConnection(edge, caller)) {
+      edge.w.connects++;
+      this.q.push(this.now + edge.latency + edge.connectMs, this.onCopyArrives, p);
+    } else this.after(edge.lane, edge.latency, this.onCopyArrives, p);
+  }
+
+  private reuseConnection(edge: EdgeRT, caller: Instance | null): boolean {
+    const pool = edge.idle.get(caller);
+    if (!pool?.length) return false;
+    if (this.now - pool.pop()! < edge.idleMs) return true;
+    // the newest idle one is too old: so are the rest
+    pool.length = 0;
+    return false;
+  }
+
+  private onCopyArrives = (arg: unknown): void => {
+    const p = arg as Copy;
+    this.pending--;
+    const hop = p.hedge ? undefined : p.at.hop;
+    if (hop) hop.tArrive = this.now;
+    const { edge, req, op } = p.at.call;
+    const reply = (o: Outcome): void => this.copyAnswered(p, o, edge.latency);
+    // back: the trip home. A fan-out's copies each travel back on their own (in scatter): 0 here
+    if (edge.fanout > 1) this.scatter(edge, req, op, (o) => this.copyAnswered(p, o, 0), p.at.hop, reply);
+    else this.handle(edge.to, req, op, reply, p.inst ?? undefined, hop, edge);
+  };
+
+  /** A copy that answers after the attempt settled: late when the caller timed out (already
+   *  reported as a timeout); otherwise a hedge loser, reported to passive health checking only. */
+  private copyLost(p: Copy, o: Outcome): void {
+    if (p.replied) return;
+    p.replied = true;
+    const { edge, route } = p.at.call;
+    if (p.at.timedOut) edge.w.late++;
+    else if (route) this.routeReport(route, p.inst, o);
+  }
+
+  /** The callee answered: the reply travels back for `back` ms. */
+  private copyAnswered(p: Copy, out: Outcome, back: number): void {
+    // the regions this reply crosses: checked again when it arrives, and not passed further up
+    let o = out;
+    let cross: [string, string] | undefined;
+    if (o.cross) {
+      cross = o.cross;
+      const { cross: _, ...rest } = o;
+      o = rest;
+    }
+    if (p.at.settled) {
+      this.copyLost(p, o);
+      return;
+    }
+    // a fan-out copy's trace keeps the time the callee answered (set when its work ended)
+    const hop = p.hedge ? undefined : p.at.hop;
+    if (hop && (back > 0 || hop.tReply === undefined)) hop.tReply = this.now;
+    this.pending++;
+    if (p.reply) return; // it answers once
+    p.reply = o;
+    p.cross = cross;
+    if (back > 0) this.after(p.at.call.edge.lane, back, this.onReply, p);
+    else this.q.push(this.now + back, this.onReply, p);
+  }
+
+  private onReply = (arg: unknown): void => {
+    const p = arg as Copy;
+    const a = p.at;
+    const o = p.reply!;
+    this.pending--;
+    // a partition that started while the reply travelled back: it is lost (the caller times out)
+    if (p.cross && this.cut(p.cross[0], p.cross[1])) return;
+    // the reply travelled back after the attempt settled (a hedge loser is not late)
+    if (a.settled) {
+      this.copyLost(p, o);
+      return;
+    }
+    p.replied = true;
+    // a failed copy while the other is still out: wait for the other one
+    if (!o.ok && (!a.first!.replied || (a.second && !a.second.replied))) {
+      if (a.call.route) this.routeReport(a.call.route, p.inst, o);
+      this.closeCopy(p);
+      return;
+    }
+    if (p.hedge && o.ok) a.call.edge.w.hedgeWins++;
+    this.settleAttempt(a, o, p);
+  };
 
   /**
    * Fan-out (scatter-gather): send the call to `edge.fanout` shards or instances of the target at
@@ -2653,11 +2950,14 @@ export class Simulation {
 
   /** A downstream edge for `op` and the request's API, by weight; `skip`: edges not to pick. */
   private pickEdge(n: NodeRT, op: Op, api: string | undefined, skip?: (e: EdgeRT) => boolean): EdgeRT | null {
+    let sets = n.edgeSets.get(api ?? '');
+    if (!sets) n.edgeSets.set(api ?? '', (sets = ([READ, WRITE, CACHE_SET, CACHE_DEL] as Op[]).map((x) => n.out.filter((e) => e.carries(x, api)))));
+    const edges = sets[op];
     let total = 0;
     let only: EdgeRT | null = null;
     let count = 0;
-    for (const e of n.out) {
-      if (e.carries(op, api) && e.weight > 0 && !skip?.(e)) {
+    for (const e of edges) {
+      if (e.weight > 0 && !skip?.(e)) {
         total += e.weight;
         only = e;
         count++;
@@ -2665,8 +2965,8 @@ export class Simulation {
     }
     if (count <= 1) return only;
     let u = n.rng() * total;
-    for (const e of n.out) {
-      if (!e.carries(op, api) || e.weight <= 0 || skip?.(e)) continue;
+    for (const e of edges) {
+      if (e.weight <= 0 || skip?.(e)) continue;
       u -= e.weight;
       if (u < 0) return e;
     }
@@ -2698,7 +2998,7 @@ export class Simulation {
     const crash = primary.crashes;
     const decide = (): void => {
       if (!live() || !primary.down || primary.crashes !== crash || !this.isPrimary(n, primary)) return;
-      this.control(n, t('failover'), promoteBest);
+      this.control(n, msg('failover'), promoteBest);
       // blind (the control call failed): look again after another failoverS
       if (n.out.some((e) => e.on === 'control')) this.at(this.now + n.num('failoverS') * 1000, decide);
     };
@@ -2714,7 +3014,7 @@ export class Simulation {
         if (!best || i.commits!.size + i.missed < best.commits!.size + best.missed) best = i;
       }
       if (!best) {
-        this.log({ node: n.id, type: 'failover_none', text: t('{name}: the primary is down and no replica is up, so no failover', { name: n.label }) });
+        this.log({ node: n.id, type: 'failover_none', text: msg('{name}: the primary is down and no replica is up, so no failover', { name: n.label }) });
         return;
       }
       this.promote(n, shard, best, primary, false);
@@ -2740,7 +3040,7 @@ export class Simulation {
       // replication work for the old primary is dropped, so it does not hold the new primary's slots
       const keep = i.q.drain().filter((j) => j.replEpoch === undefined);
       for (const j of keep) i.q.push(j);
-      for (const j of [...i.inflight]) {
+      for (const j of i.inflight.all()) {
         if (j.replEpoch === undefined) continue;
         this.release(i, j);
         j.dead = true;
@@ -2758,10 +3058,10 @@ export class Simulation {
       node: n.id,
       type: 'failover',
       text: split
-        ? t('{name} failover: the replicas\' side cannot reach the primary; "{rep}" becomes the primary ({k} writes lost); the old primary still runs', { name: n.label, rep: was, k: lost })
+        ? msg('{name} failover: the replicas\' side cannot reach the primary; "{rep}" becomes the primary ({k} writes lost); the old primary still runs', { name: n.label, rep: was, k: lost * this.scalePlan.k })
         : lost
-          ? t('{name} failover: "{rep}" is the primary now; {k} writes it had not received yet are lost', { name: n.label, rep: was, k: lost })
-          : t('{name} failover: "{rep}" is the primary now, no writes lost', { name: n.label, rep: was }),
+          ? msg('{name} failover: "{rep}" is the primary now; {k} writes it had not received yet are lost', { name: n.label, rep: was, k: lost * this.scalePlan.k })
+          : msg('{name} failover: "{rep}" is the primary now, no writes lost', { name: n.label, rep: was }),
     });
   }
 
@@ -2783,7 +3083,7 @@ export class Simulation {
     for (const e of n.out) if (!e.side) n.dns.set(e, { up: true, since: -Infinity, flip: null });
     const detect = n.num('detectS') * 1000;
     const check = () => {
-      this.control(n, t('DNS health checks'), checkNow);
+      this.control(n, msg('DNS health checks'), checkNow);
       if (this.now + 1000 < this.durationMs) this.at(this.now + 1000, check);
     };
     const checkNow = () => {
@@ -2800,7 +3100,7 @@ export class Simulation {
         this.log({
           node: n.id,
           type: s.up ? 'dns_in' : 'dns_out',
-          text: s.up ? t('{dns} put {name} back in its answer', { dns: n.label, name: e.to.label }) : t('{dns} removed {name} from its answer (clients cache it for {ttl} s)', { dns: n.label, name: e.to.label, ttl: n.num('ttlS') }),
+          text: s.up ? msg('{dns} put {name} back in its answer', { dns: n.label, name: e.to.label }) : msg('{dns} removed {name} from its answer (clients cache it for {ttl} s)', { dns: n.label, name: e.to.label, ttl: n.num('ttlS') }),
         });
       }
     };
@@ -2837,7 +3137,7 @@ export class Simulation {
   private forwardOne(n: NodeRT, req: Req, op: Op, done: Done, from?: Instance, callerJob?: Job): void {
     const e = this.pickEdge(n, op, req.api);
     if (!e) {
-      done({ ok: true });
+      done(OK);
       return;
     }
     this.callEdge(e, req, op, done, undefined, from, false, callerJob);
@@ -2899,7 +3199,7 @@ export class Simulation {
   private reject(n: NodeRT, reason: FailReason, done: Done): void {
     n.w.origin[reason]++;
     n.w.fail++;
-    done({ ok: false, reason });
+    done(FAILED[reason]);
   }
 
   /** `via`: the edge the request came over (its caller's region). */
@@ -3202,7 +3502,7 @@ export class Simulation {
    * (autoscaling). With healthCheck 'instant' it also knows at once which are down; otherwise it
    * only knows what its probes told it. Outlier detection removes an instance for a while.
    */
-  private healthy(n: NodeRT, t: { edge: EdgeRT; inst: Instance | null }): boolean {
+  private healthy(n: NodeRT, t: Target): boolean {
     const inst = t.inst;
     if (!inst) return !t.edge.to.down;
     if (inst.state !== 'on') return false;
@@ -3224,7 +3524,7 @@ export class Simulation {
   /** Each instance behind the load balancer is probed every hcIntervalS; the probes are spread over the interval. */
   private scheduleHealthChecks(n: NodeRT): void {
     if (n.str('healthCheck') === 'instant') return;
-    const insts = [...new Set([...this.lbTargets(n, READ, undefined), ...this.lbTargets(n, WRITE, undefined)].map((t) => t.inst).filter((i): i is Instance => i !== null))];
+    const insts = [...new Set([...this.lbTargets(n, READ, undefined).all, ...this.lbTargets(n, WRITE, undefined).all].map((t) => t.inst).filter((i): i is Instance => i !== null))];
     const every = n.num('hcIntervalS') * 1000;
     insts.forEach((inst, k) => {
       const next = (at: number): void => {
@@ -3256,23 +3556,25 @@ export class Simulation {
     const s = this.hcState(n, inst);
     const thr = n.num('hcThreshold');
     // the instance by its role (primary, replica 1) or its number, as a fault names it
-    const name = { name: n.label, target: `${inst.node.label} ${inst.role || `#${inst.idx}`}` };
+    const name = { name: n.label, target: instName(inst) };
     if (ok) {
       s.fails = 0;
       s.passes++;
       if (!s.up && s.passes >= thr) {
         s.up = true;
+        this.topology.version++;
         if (this.inMeasureEdit()) n.rrDirty = true;
-        this.log({ node: n.id, type: 'hc_in', text: t('{name} health check put {target} back', name) });
+        this.log({ node: n.id, type: 'hc_in', text: msg('{name} health check put {target} back', name) });
       }
     } else {
       s.passes = 0;
       s.fails++;
       if (s.up && s.fails >= thr) {
         s.up = false;
+        this.topology.version++;
         if (this.inMeasureEdit()) n.rrDirty = true;
         n.w.hcOut++;
-        this.log({ node: n.id, type: 'hc_out', text: t('{name} health check took {target} out', name) });
+        this.log({ node: n.id, type: 'hc_out', text: msg('{name} health check took {target} out', name) });
       }
     }
   }
@@ -3306,88 +3608,87 @@ export class Simulation {
     if (ejected + 1 > Math.max(1, Math.floor(serving.length / 2))) return;
     s.streak = 0;
     s.ejectUntil = this.now + n.num('ejectS') * 1000;
+    this.topology.version++;
     if (this.now < this.measureToMs && s.ejectUntil > this.measureFromMs) n.rrDirty = true;
     n.w.ejections++;
-    this.log({ node: n.id, type: 'eject', text: t('{name} ejected {target} for a while ({k} failures in a row)', { name: n.label, target: `${inst.node.label} ${inst.role || `#${inst.idx}`}`, k: n.num('outlierErrors') }) });
+    this.log({ node: n.id, type: 'eject', text: msg('{name} ejected {target} for a while ({k} failures in a row)', { name: n.label, target: instName(inst), k: n.num('outlierErrors') }) });
   }
 
   private balance(n: NodeRT, req: Req, op: Op, done: Done): void {
     const all = this.lbWeighted(n, this.lbTargets(n, op, req.api));
-    const policy = n.str('policy');
-    const instant = n.str('healthCheck') === 'instant';
-    const choose = (cands: { edge: EdgeRT; inst: Instance | null }[]): { edge: EdgeRT; inst: Instance | null } | null => {
-      let pred = (t: { edge: EdgeRT; inst: Instance | null }) => this.healthy(n, t);
-      let ok = cands.filter(pred);
-      // fail open: when its checks have taken out every instance, a load balancer sends to all registered ones
-      const failOpen = !ok.length && !instant;
-      if (failOpen) {
-        pred = (t) => (t.inst ? t.inst.state === 'on' : !t.edge.to.down);
-        ok = cands.filter(pred);
-      }
-      if (!ok.length) return null;
-      if (policy === 'round_robin' && !n.rrDirty && this.now >= this.measureFromMs && this.now < this.measureToMs) {
-        if (failOpen) n.rrDirty = true;
-        else if (n.rrKSeen === undefined) n.rrKSeen = ok.length;
-        else if (n.rrKSeen !== ok.length) n.rrDirty = true;
-      }
-      const load = (t: { edge: EdgeRT; inst: Instance | null }) => (t.inst ? t.inst.active : 0);
-      switch (policy) {
-        case 'random':
-          return ok[Math.floor(n.rng() * ok.length)];
-        case 'least_conn': {
-          const start = Math.floor(n.rng() * ok.length);
-          let best = ok[start];
-          for (let i = 1; i < ok.length; i++) {
-            const t = ok[(start + i) % ok.length];
-            if (load(t) < load(best)) best = t;
-          }
-          return best;
-        }
-        case 'p2c': {
-          if (ok.length === 1) return ok[0];
-          const a = Math.floor(n.rng() * ok.length);
-          let b = Math.floor(n.rng() * (ok.length - 1));
-          if (b >= a) b++;
-          return load(ok[b]) < load(ok[a]) ? ok[b] : ok[a];
-        }
-        default: {
-          // round robin over all targets, skipping unhealthy ones
-          for (let i = 0; i < cands.length; i++) {
-            const t = cands[n.rr++ % cands.length];
-            if (pred(t)) return t;
-          }
-          return null;
-        }
-      }
-    };
-    const first = choose(all);
+    const first = this.choose(n, all);
     if (!first) {
       // `done` already counts the outcome on this node (see handle), so only mark the origin here
       n.w.origin.down++;
-      done({ ok: false, reason: 'down' });
+      done(FAILED.down);
       return;
     }
     // A retry picks again among the same downstream node's instances (often a different one).
-    const sameEdge = all.filter((t) => t.edge === first.edge);
-    let attempt = 0;
-    this.callEdge(first.edge, req, op, done, {
-      pick: (avoid) => {
-        const others = avoid ? sameEdge.filter((x) => x.inst !== avoid) : sameEdge;
-        const t = attempt++ === 0 ? first : (choose(others) ?? (avoid ? choose(sameEdge) : null) ?? first);
-        if (t.inst) t.inst.active++;
-        return t.inst;
-      },
-      settle: (inst) => {
-        if (!inst) return;
-        inst.active--;
-        if (inst.state === 'retiring') this.maybeRetired(inst);
-      },
-      report: n.str('outlier') === 'on'
-        ? (inst, o) => {
-          if (inst) this.outlierNote(n, inst, o, [...new Set(sameEdge.map((t) => t.inst).filter((i): i is Instance => i !== null))]);
+    this.callEdge(first.edge, req, op, done, { lb: n, first, among: all, picks: 0 });
+  }
+
+  /** The policy's pick, or null when nothing can be sent to. */
+  private choose(n: NodeRT, among: TargetList): Target | null {
+    const { all, ok, isOk, failOpen } = this.checked(n, among);
+    if (!ok.length) return null;
+    const policy = n.str('policy');
+    if (policy === 'round_robin' && !n.rrDirty && this.now >= this.measureFromMs && this.now < this.measureToMs) {
+      if (failOpen) n.rrDirty = true;
+      else if (n.rrKSeen === undefined) n.rrKSeen = ok.length;
+      else if (n.rrKSeen !== ok.length) n.rrDirty = true;
+    }
+    const load = (t: Target) => (t.inst ? t.inst.active : 0);
+    switch (policy) {
+      case 'random':
+        return ok[Math.floor(n.rng() * ok.length)];
+      case 'least_conn': {
+        const start = Math.floor(n.rng() * ok.length);
+        let best = ok[start];
+        for (let i = 1; i < ok.length; i++) {
+          const t = ok[(start + i) % ok.length];
+          if (load(t) < load(best)) best = t;
         }
-        : undefined,
-    });
+        return best;
+      }
+      case 'p2c': {
+        if (ok.length === 1) return ok[0];
+        const a = Math.floor(n.rng() * ok.length);
+        let b = Math.floor(n.rng() * (ok.length - 1));
+        if (b >= a) b++;
+        return load(ok[b]) < load(ok[a]) ? ok[b] : ok[a];
+      }
+      default: {
+        // round robin over all targets, skipping unhealthy ones
+        for (let i = 0; i < all.length; i++) {
+          const k = n.rr++ % all.length;
+          if (isOk[k]) return all[k];
+        }
+        return null;
+      }
+    }
+  }
+
+  /** The instance for the next copy. `avoid`: not this one if another is available (a hedge goes to a different one). */
+  private routePick(r: Route, avoid: Instance | null): Instance | null {
+    let t = r.first;
+    if (r.picks++ > 0) {
+      const same = r.among.on(r.first.edge);
+      t = (avoid ? this.choose(r.lb, new TargetList(same.all.filter((x) => x.inst !== avoid))) : null) ?? this.choose(r.lb, same) ?? r.first;
+    }
+    if (t.inst) t.inst.active++;
+    return t.inst;
+  }
+
+  /** The copy sent to `inst` does not hold its connection any more. */
+  private routeSettle(inst: Instance | null): void {
+    if (!inst) return;
+    inst.active--;
+    if (inst.state === 'retiring') this.maybeRetired(inst);
+  }
+
+  /** The outcome of one copy sent to `inst`, for passive health checking. */
+  private routeReport(r: Route, inst: Instance | null, o: Outcome): void {
+    if (inst && r.lb.str('outlier') === 'on') this.outlierNote(r.lb, inst, o, r.among.on(r.first.edge).instances());
   }
 
   // -------------------------------------------------------------------------------------------
@@ -3416,10 +3717,27 @@ export class Simulation {
       if (from === 'primary' || per === 1) return primary.down ? null : primary;
       // read-your-writes: soon after the user's own write, read where it is committed
       if (req.wroteAt !== undefined && n.str('readYourWrites') === 'primary' && this.now - req.wroteAt <= n.num('rywWindowMs') && !primary.down) return primary;
+      const maxLag = n.num('maxLagMs');
+      if (!n.replicaRegion && !this.cuts.size) {
+        // every instance is in one region: the primary first when it takes reads, then the replicas in order
+        const p = n.prim[s];
+        const size = from === 'any' ? per : per - 1;
+        for (let i = 0; i < size; i++) {
+          let r = n.rr++ % size;
+          if (from === 'any' && r === 0) r = p;
+          else {
+            if (from === 'any') r--;
+            if (r >= p) r++;
+          }
+          const inst = insts[base + r];
+          if (inst.down || (maxLag > 0 && inst.lag(this.now) > maxLag)) continue;
+          return inst;
+        }
+        return primary.down ? null : primary;
+      }
       const group: Instance[] = [];
       if (from === 'any') group.push(primary);
       for (let r = 0; r < per; r++) if (r !== n.prim[s]) group.push(insts[base + r]);
-      const maxLag = n.num('maxLagMs');
       // replicas in the caller's region first (a read across regions is slower)
       const local = fromRegion ? group.filter((i) => i.region === fromRegion) : [];
       for (const g of local.length && local.length < group.length ? [local, group] : [group]) {
@@ -3444,44 +3762,21 @@ export class Simulation {
 
   private submit(inst: Instance, req: Req, op: Op, done: Done, hop?: TraceHop, direct = false): void {
     const n = inst.node;
-    // a request the new version turns away (down, queue full, shed, dropped, expired) counts against it
-    const rolled = (): void => {
-      if (inst.rollout) inst.rollout.fail++;
-    };
     if (inst.down) {
-      rolled();
+      if (inst.rollout) inst.rollout.fail++;
       this.reject(n, 'down', done);
       return;
     }
-    const job: Job = {
-      req,
-      op,
-      tq: this.now,
-      ts: 0,
-      dead: false,
-      hop,
-      ...(direct ? { direct } : {}),
-      run: (j, i) => this.runJob(j, i, done),
-      fail: (reason) => {
-        rolled();
-        n.w.origin[reason]++;
-        n.w.fail++;
-        done({ ok: false, reason });
-      },
-      // not a failure of this node: the caller had already given up
-      expire: () => {
-        rolled();
-        n.w.expired++;
-        done({ ok: false, reason: 'timeout' });
-      },
-    };
+    const job = new Job('request', req, op, inst, this.now, done, hop, direct);
     if (hop) hop.inst = inst.idx;
     inst.touch(this.now);
     // priority load shedding: past the threshold, batch requests are turned away before queueing
-    const shedAt = n.num('shedAt');
-    if (shedAt > 0 && req.pri === 2 && inst.busy >= inst.slots && inst.q.length >= shedAt * inst.queueLimit) {
-      job.fail('shed');
-      return;
+    if (req.pri === 2 && inst.busy >= inst.slots) {
+      const shedAt = n.num('shedAt');
+      if (shedAt > 0 && inst.q.length >= shedAt * inst.queueLimit) {
+        this.failJob(job, 'shed');
+        return;
+      }
     }
     if (inst.busy < inst.slots) {
       this.start(inst, job);
@@ -3491,13 +3786,25 @@ export class Simulation {
       if (inst.q.length > inst.w.maxQ) inst.w.maxQ = inst.q.length;
     } else {
       inst.w.rejected++;
-      job.fail('queue_full');
+      this.failJob(job, 'queue_full');
     }
   }
 
+  /** A request whose propagated deadline has passed: its caller has already given up. */
+  private isExpired(job: Job): boolean {
+    return job.kind === 'request' && job.req.deadline !== undefined && this.now >= job.req.deadline;
+  }
+
+  /** Drop a job that expired before it started. Not a failure of this node. */
+  private expireJob(job: Job): void {
+    if (job.inst.rollout) job.inst.rollout.fail++;
+    job.inst.node.w.expired++;
+    job.done(FAILED.timeout);
+  }
+
   private start(inst: Instance, job: Job): void {
-    if (job.expire && job.req.deadline !== undefined && this.now >= job.req.deadline) {
-      job.expire();
+    if (this.isExpired(job)) {
+      this.expireJob(job);
       return;
     }
     inst.busy++;
@@ -3508,8 +3815,25 @@ export class Simulation {
     inst.w.waitSum += wait;
     if (job.hop) job.hop.tStart = this.now;
     inst.inflight.add(job);
-    job.run(job, inst);
+    if (job.kind === 'request') this.runJob(job, inst);
+    // delivery latency is part of the hold
+    else if (job.kind === 'message') this.after(job.lane!, job.deliveryMs, this.onDelivered, job);
+    // a slow database or replica applies writes slowly too: the slowdown when the work starts
+    else this.q.push(this.workEnd(inst.node, inst, job.workMs * inst.node.slow * inst.slow), this.onApplied, job);
   }
+
+  private onDelivered = (arg: unknown): void => {
+    const job = arg as Job;
+    if (!job.dead) this.runJob(job, job.inst);
+  };
+
+  /** A replica has applied a write. */
+  private onApplied = (arg: unknown): void => {
+    const job = arg as Job;
+    if (job.dead) return;
+    this.release(job.inst, job);
+    job.done(OK);
+  };
 
   /** Drop queued jobs whose propagated deadline has passed (they would expire when started). */
   private purgeExpired(inst: Instance): void {
@@ -3517,15 +3841,26 @@ export class Simulation {
     const all = inst.q.drain();
     const expired: Job[] = [];
     for (const job of all) {
-      if (job.expire && job.req.deadline !== undefined && this.now >= job.req.deadline) expired.push(job);
+      if (this.isExpired(job)) expired.push(job);
       else inst.q.push(job);
     }
-    for (const job of expired) job.expire!();
+    for (const job of expired) this.expireJob(job);
   }
 
-  private failJob(inst: Instance, job: Job, reason: FailReason): void {
-    void inst;
-    job.fail(reason);
+  /** A job ends without being done: turned away, dropped, or lost in a crash. */
+  private failJob(job: Job, reason: FailReason): void {
+    const { inst } = job;
+    if (job.kind === 'replica') {
+      job.done(FAILED[reason]);
+      return;
+    }
+    const n = inst.node;
+    // a request the new version turns away (down, queue full, shed, dropped, expired) counts against it
+    if (job.kind === 'request' && inst.rollout) inst.rollout.fail++;
+    n.w.origin[reason]++;
+    n.w.fail++;
+    if (job.kind === 'message') job.failed!();
+    else job.done(FAILED[reason]);
   }
 
   /** Free a slot and start the next job (local queue first, then any queue we pull from). */
@@ -3560,10 +3895,9 @@ export class Simulation {
       const job = order === 'lifo' || (order === 'adaptive_lifo' && over) ? inst.q.pop()! : inst.q.shift()!;
       if (!inst.q.length) inst.qEmptyAt = this.now;
       // CoDel: a request that waited too long is dropped at once instead of served late
-      const expired = job.expire && job.req.deadline !== undefined && this.now >= job.req.deadline;
-      if (target > 0 && !expired && this.now - job.tq > (over ? target : CODEL_INTERVAL_MS)) {
+      if (target > 0 && !this.isExpired(job) && this.now - job.tq > (over ? target : CODEL_INTERVAL_MS)) {
         // not counted in rejected: that counter means the queue was full
-        job.fail('codel');
+        this.failJob(job, 'codel');
         continue;
       }
       this.start(inst, job);
@@ -3577,145 +3911,163 @@ export class Simulation {
     }
   }
 
-  private runJob(job: Job, inst: Instance, done: Done): void {
+  /** The job's work is done and answered: free its slot and tell its sender. */
+  private finishJob(job: Job, o: Outcome): void {
+    if (job.dead) return;
+    const { inst } = job;
+    this.release(inst, job);
+    if (job.hop) job.hop.tReply = this.now;
+    if (inst.rollout) {
+      if (o.ok) inst.rollout.ok++;
+      else inst.rollout.fail++;
+    }
+    if (o.ok) inst.node.w.ok++;
+    else inst.node.w.fail++;
+    job.done(o);
+  }
+
+  /** The component itself fails this job, at `rate`. */
+  private jobError(job: Job, rate: number): boolean {
+    const n = job.inst.node;
+    if (!(rate > 0 && n.rng() < rate)) return false;
+    n.w.origin.error++;
+    this.finishJob(job, FAILED.error);
+    return true;
+  }
+
+  /** The job has its slot: start its work. workDone() goes on when the work ends. */
+  private runJob(job: Job, inst: Instance): void {
     const n = inst.node;
-    const req = job.req;
     const op = job.op;
-    const finish = (o: Outcome): void => {
-      if (job.dead) return;
-      this.release(inst, job);
-      if (job.hop) job.hop.tReply = this.now;
-      if (inst.rollout) {
-        if (o.ok) inst.rollout.ok++;
-        else inst.rollout.fail++;
-      }
-      if (o.ok) n.w.ok++;
-      else if (!o.reason || o.reason === 'error') {
-        n.w.fail++;
-      } else n.w.fail++;
-      done(o);
-    };
-    const maybeError = (): boolean => {
-      const er = inst.errRate(n.errorRate());
-      if (er > 0 && n.rng() < er) {
-        n.w.origin.error++;
-        return true;
-      }
-      return false;
-    };
+    let ms: number;
     switch (n.kind) {
-      case 'api_gateway': {
-        this.at(this.workEnd(n, inst, this.dur(n, 'serviceMs', inst)), () => {
-          if (job.dead) return;
-          // a gateway has no error rate of its own; a bad version (a config push) still fails
-          if (inst.verErr > 0 && n.rng() < inst.verErr) {
-            n.w.origin.error++;
-            return finish({ ok: false, reason: 'error' });
-          }
-          this.forwardOne(n, req, op, finish, inst, job);
-        });
-        return;
-      }
+      case 'api_gateway':
       case 'service':
       case 'custom':
       case 'worker':
-      case 'function': {
-        this.at(this.workEnd(n, inst, this.dur(n, 'serviceMs', inst)), () => {
-          if (job.dead) return;
-          if (maybeError()) return finish({ ok: false, reason: 'error' });
-          // a poison message fails every time it is processed
-          const pr = n.num('poisonRate');
-          if (pr > 0 && unitHash(req.id) < pr) {
-            n.w.origin.error++;
-            return finish({ ok: false, reason: 'error' });
-          }
-          this.execPlan(n, req, op, finish, inst, job);
-        });
-        return;
-      }
-      case 'cache': {
-        this.at(this.workEnd(n, inst, this.dur(n, 'opMs', inst)), () => {
-          if (job.dead) return;
-          // a cache has no error rate of its own; a bad version still fails
-          if (inst.verErr > 0 && n.rng() < inst.verErr) {
-            n.w.origin.error++;
-            return finish({ ok: false, reason: 'error' });
-          }
-          this.cacheOp(n, inst, job, finish);
-        });
-        return;
-      }
+      case 'function':
+        ms = this.dur(n, 'serviceMs', inst);
+        break;
+      case 'cache':
+        ms = this.dur(n, 'opMs', inst);
+        break;
+      case 'object_storage':
+        ms = this.dur(n, op === WRITE ? 'putMs' : 'getMs', inst);
+        break;
       case 'database':
       case 'sharded_db': {
+        if (op !== WRITE) {
+          ms = this.dur(n, 'readMs', inst);
+          break;
+        }
         // the replicas apply a write at their own speed: keep its duration without this slowdown
-        const unslowed = op === WRITE ? this.dur(n, 'writeMs', inst, false) : 0;
-        const d = op === WRITE ? unslowed * n.slow * inst.slow : this.dur(n, 'readMs', inst);
-        const locks = op === WRITE && !job.direct ? inst.locks : null;
-        const work = (): void => {
-          const gen = inst.crashes;
-          this.at(this.workEnd(n, inst, d), () => {
-            // the transaction holds the row lock until it commits
-            const commit = (): void => {
-              if (locks && inst.crashes === gen) this.unlock(locks, req.key);
-              if (job.dead) return;
-              if (maybeError()) return finish({ ok: false, reason: 'error' });
-              if (op === WRITE) {
-                const z = n.zombie.find((x) => x?.inst === inst);
-                // demoted while the write ran (the partition healed): it is not the primary any more
-                const stale = !z && !job.direct && !this.isPrimary(n, inst);
-                // fencing: the old primary's epoch is stale, so even a write already running cannot commit
-                if ((z || stale) && n.str('fencing') === 'on') {
-                  n.w.origin.down++;
-                  return finish({ ok: false, reason: 'down' });
-                }
-                if (!job.direct) this.replicate(n, inst, unslowed, req.key);
-                req.committedAt = this.now;
-                req.onCommit?.(inst);
-                if (z) z.writes++;
-                // committed on a primary nobody follows: the new primary never sees it
-                if (z || stale) n.w.divergentWrites++;
-                if (stale) this.lateDivergence(n);
-              } else if (inst.pending && !this.isPrimary(n, inst)) {
-                n.w.replicaReads++;
-                if (inst.pending.has(req.key)) n.w.staleReads++;
-                // the user's own write is committed on the primary and not applied here yet
-                const at = req.wroteAt !== undefined ? inst.pendingAt?.get(req.key) : undefined;
-                if (at && at.some((c) => c <= req.wroteAt!)) n.w.rywMisses++;
-              }
-              finish({ ok: true });
-            };
-            const hold = locks ? n.num('lockHoldMs') : 0;
-            if (hold > 0) this.at(this.now + hold, commit);
-            else commit();
-          });
-        };
+        job.baseMs = this.dur(n, 'writeMs', inst, false);
+        ms = job.baseMs * n.slow * inst.slow;
+        const locks = job.direct ? null : inst.locks;
         if (locks) {
-          const waiting = locks.get(req.key);
+          const waiting = locks.get(job.req.key);
           if (waiting) {
             // another transaction holds this row: wait for it (the connection stays taken)
             n.w.lockWaits++;
-            waiting.push(work);
+            job.workMs = ms;
+            waiting.push(job);
             return;
           }
-          locks.set(req.key, []);
+          locks.set(job.req.key, []);
         }
-        work();
-        return;
-      }
-      case 'object_storage': {
-        const d = op === WRITE ? this.dur(n, 'putMs', inst) : this.dur(n, 'getMs', inst);
-        this.at(this.workEnd(n, inst, d), () => {
-          if (job.dead) return;
-          if (maybeError()) return finish({ ok: false, reason: 'error' });
-          // a PUT is stored once it completes, even when its caller timed out first
-          if (op === WRITE) req.onCommit?.(inst);
-          finish({ ok: true });
-        });
-        return;
+        break;
       }
       default:
-        finish({ ok: true });
+        this.finishJob(job, OK);
+        return;
     }
+    job.workMs = ms;
+    this.startWork(job);
+  }
+
+  private startWork(job: Job): void {
+    const { inst } = job;
+    job.crash = inst.crashes;
+    this.q.push(this.workEnd(inst.node, inst, job.workMs), this.onWorkDone, job);
+  }
+
+  private onWorkDone = (arg: unknown): void => {
+    const job = arg as Job;
+    const { inst, req, op } = job;
+    const n = inst.node;
+    if (n.kind === 'database' || n.kind === 'sharded_db') {
+      // the transaction holds the row lock until it commits
+      const hold = op === WRITE && !job.direct && inst.locks ? n.num('lockHoldMs') : 0;
+      if (hold > 0) this.q.push(this.now + hold, this.onCommit, job);
+      else this.commit(job);
+      return;
+    }
+    if (job.dead) return;
+    switch (n.kind) {
+      case 'api_gateway':
+        // a gateway has no error rate of its own; a bad version (a config push) still fails
+        if (this.jobError(job, inst.verErr)) return;
+        this.forwardOne(n, req, op, (o) => this.finishJob(job, o), inst, job);
+        return;
+      case 'cache':
+        // a cache has no error rate of its own; a bad version still fails
+        if (this.jobError(job, inst.verErr)) return;
+        this.cacheOp(n, inst, job);
+        return;
+      case 'object_storage':
+        if (this.jobError(job, inst.errRate(n.errorRate()))) return;
+        // a PUT is stored once it completes, even when its caller timed out first
+        if (op === WRITE) req.onCommit?.(inst);
+        this.finishJob(job, OK);
+        return;
+      default: {
+        if (this.jobError(job, inst.errRate(n.errorRate()))) return;
+        // a poison message fails every time it is processed
+        const pr = n.num('poisonRate');
+        if (pr > 0 && unitHash(req.id) < pr) {
+          n.w.origin.error++;
+          this.finishJob(job, FAILED.error);
+          return;
+        }
+        this.execPlan(n, req, op, (o) => this.finishJob(job, o), inst, job);
+      }
+    }
+  };
+
+  private onCommit = (arg: unknown): void => this.commit(arg as Job);
+
+  /** A database finished a read, or commits a write. */
+  private commit(job: Job): void {
+    const { inst, req, op } = job;
+    const n = inst.node;
+    if (op === WRITE && !job.direct && inst.locks && inst.crashes === job.crash) this.unlock(inst.locks, req.key);
+    if (job.dead) return;
+    if (this.jobError(job, inst.errRate(n.errorRate()))) return;
+    if (op === WRITE) {
+      const z = n.zombie.find((x) => x?.inst === inst);
+      // demoted while the write ran (the partition healed): it is not the primary any more
+      const stale = !z && !job.direct && !this.isPrimary(n, inst);
+      // fencing: the old primary's epoch is stale, so even a write already running cannot commit
+      if ((z || stale) && n.str('fencing') === 'on') {
+        n.w.origin.down++;
+        this.finishJob(job, FAILED.down);
+        return;
+      }
+      if (!job.direct) this.replicate(n, inst, job.baseMs, req.key);
+      req.committedAt = this.now;
+      req.onCommit?.(inst);
+      if (z) z.writes++;
+      // committed on a primary nobody follows: the new primary never sees it
+      if (z || stale) n.w.divergentWrites++;
+      if (stale) this.lateDivergence(n);
+    } else if (inst.pending && !this.isPrimary(n, inst)) {
+      n.w.replicaReads++;
+      if (inst.pending.has(req.key)) n.w.staleReads++;
+      // the user's own write is committed on the primary and not applied here yet
+      const at = req.wroteAt !== undefined ? inst.pendingAt?.get(req.key) : undefined;
+      if (at && at.some((c) => c <= req.wroteAt!)) n.w.rywMisses++;
+    }
+    this.finishJob(job, OK);
   }
 
   /**
@@ -3726,11 +4078,11 @@ export class Simulation {
    * pending: this model does not track a replica that stays permanently behind.
    */
   /** Give a row lock to the next waiting write, or free it. */
-  private unlock(locks: Map<number, (() => void)[]>, key: number): void {
+  private unlock(locks: Map<number, Job[]>, key: number): void {
     const waiting = locks.get(key);
     if (!waiting) return;
     const next = waiting.shift();
-    if (next) next();
+    if (next) this.startWork(next);
     else locks.delete(key);
   }
 
@@ -3779,24 +4131,9 @@ export class Simulation {
           rep.missed++;
         }
       };
-      const cost = writeMs * ratio;
-      const job: Job = {
-        req: { id: 0, cls: WRITE, key: 0, t0: this.now, settled: true, client: '', pri: 1 },
-        op: WRITE,
-        tq: this.now,
-        ts: 0,
-        dead: false,
-        replEpoch: epoch,
-        run: (j, i) => {
-          // a slow database or replica applies writes slowly too: the slowdown when the work starts
-          this.at(this.workEnd(n, i, cost * n.slow * i.slow), () => {
-            if (j.dead) return;
-            this.release(i, j);
-            settle(true);
-          });
-        },
-        fail: () => settle(false),
-      };
+      const job = new Job('replica', { id: 0, cls: WRITE, key: 0, t0: this.now, settled: true, client: '', pri: 1 }, WRITE, rep, this.now, (o) => settle(o.ok), undefined, false);
+      job.replEpoch = epoch;
+      job.workMs = writeMs * ratio;
       const send = (): void => {
         // the primary crashed before this write reached the replica: it never will
         if (primary.crashes !== crash) return settle(false);
@@ -3825,11 +4162,9 @@ export class Simulation {
     const lru = inst.lru;
     if (!lru) return;
     const ttl = n.num('ttlS') * 1000;
-    lru.delete(key);
     // TTL jitter: each entry lives ttl × (1 − jitter × u), so entries filled together expire apart
     const jitter = n.num('ttlJitter');
-    lru.set(key, ttl > 0 ? this.now + (jitter > 0 ? ttl * (1 - jitter * n.rng()) : ttl) : Infinity);
-    if (lru.size > inst.lruCap) lru.delete(lru.keys().next().value as number);
+    lru.put(key, ttl > 0 ? this.now + (jitter > 0 ? ttl * (1 - jitter * n.rng()) : ttl) : Infinity);
   }
 
   /**
@@ -3865,7 +4200,8 @@ export class Simulation {
     }
   }
 
-  private cacheOp(n: NodeRT, inst: Instance, job: Job, finish: Done): void {
+  private cacheOp(n: NodeRT, inst: Instance, job: Job): void {
+    const finish: Done = (o) => this.finishJob(job, o);
     const key = job.req.key;
     const lru = inst.lru;
     const set = (): void => {
@@ -3876,20 +4212,20 @@ export class Simulation {
     if (job.op === CACHE_SET) {
       set();
       inst.leases?.delete(key);
-      return finish({ ok: true });
+      return finish(OK);
     }
     if (job.op === CACHE_DEL) {
       lru?.delete(key);
       inst.leases?.delete(key);
       if (lru && n.replicates) this.cacheReplicate(n, key, true);
-      return finish({ ok: true });
+      return finish(OK);
     }
     const stores = this.plan(n, job.op, job.req.api);
     if (job.op === WRITE) {
       // write-through: release the slot, write to the store, then update the cache entry
       if (!stores.length) {
         set();
-        return finish({ ok: true });
+        return finish(OK);
       }
       const req = job.req;
       // the cache slot is not held while the store works
@@ -3900,17 +4236,11 @@ export class Simulation {
       return;
     }
     let hit: boolean;
-    if (lru) {
-      const exp = lru.get(key);
-      hit = exp !== undefined && exp > this.now;
-      if (exp !== undefined) {
-        lru.delete(key);
-        if (hit) lru.set(key, exp);
-      }
-    } else hit = n.rng() < n.num('hitRatio');
+    if (lru) hit = lru.hit(key, this.now);
+    else hit = n.rng() < n.num('hitRatio');
     if (hit) {
       n.w.hits++;
-      return finish({ ok: true, hit: true });
+      return finish(HIT);
     }
     if (!stores.length) {
       // cache-aside with leases: while another caller holds this key's lease, tell this one to wait
@@ -3926,7 +4256,7 @@ export class Simulation {
         leases.set(key, this.now + n.num('leaseMs'));
       }
       n.w.misses++;
-      return finish({ ok: true, hit: false });
+      return finish(MISS);
     }
     n.w.misses++;
     const req = job.req;
@@ -4047,11 +4377,11 @@ export class Simulation {
   /** Run a node's calls. A response is degraded when any call on the way answered with a fallback. */
   private runSteps(n: NodeRT, req: Req, op: Op, steps: Step[], done: Done, from?: Instance, seen?: (s: Step, o: Outcome) => void, callerJob?: Job): void {
     if (!steps.length) {
-      done({ ok: true });
+      done(OK);
       return;
     }
     let degraded = false;
-    const success = (): Outcome => (degraded ? { ok: true, degraded: true } : { ok: true });
+    const success = (): Outcome => (degraded ? DEGRADED : OK);
     const parallel = n.kind !== 'cache' && n.p.calls === 'parallel';
     if (parallel) {
       let left = steps.length;
@@ -4103,7 +4433,7 @@ export class Simulation {
         const readStore = (): void => {
           if (j >= s.stores.length) {
             for (const c of s.caches) this.callEdge(c, req, CACHE_SET, () => {}, undefined, from, true);
-            done({ ok: true, hit: false });
+            done(MISS);
             return;
           }
           this.callEdge(s.stores[j++], req, READ, (o) => {
@@ -4117,7 +4447,7 @@ export class Simulation {
       }
       const c = s.caches[i++];
       this.callEdge(c, req, READ, (o) => {
-        if (o.ok && o.hit) done({ ok: true, hit: true });
+        if (o.ok && o.hit) done(HIT);
         else if (o.ok && o.wait && !(req.deadline !== undefined && this.now >= req.deadline)) {
           // another request is filling this key: ask the same cache again shortly, for at most
           // leaseMs in total; after that, read the store without the lease
@@ -4146,7 +4476,7 @@ export class Simulation {
       if (qDepth(qs) >= n.num('maxDepth')) return this.reject(n, 'queue_full', done);
       this.touchQueue(qs);
       const msg: Req = { id: this.nextReqId++, cls: req.cls, key: req.key, t0: this.now, settled: false, client: req.client, pri: req.pri, ...(req.api !== undefined ? { api: req.api } : {}) };
-      const m: QMsg = { req: msg, op, tEnq: this.now, tVis: this.now, receives: 0, gen: 0, acked: false, hidden: false, dead: false };
+      const m: QMsg = { req: msg, op, tEnq: this.now, tVis: this.now, receives: 0, qs, timer: -1, acked: false, hidden: false, dead: false };
       if (qs.groups) {
         // the group is the message key: messages of one key are worked on one at a time, in order
         const g = (m.grp = req.key % qs.groups);
@@ -4272,7 +4602,7 @@ export class Simulation {
     const k = n.lateDiv;
     if (!k) return;
     n.lateDiv = 0;
-    this.log({ node: n.id, type: 'divergence', count: k, text: t('{name}: after the partition, the old primary finished {k} more writes started during it; the new primary does not have them, so the data diverged', { name: n.label, k }) });
+    this.log({ node: n.id, type: 'divergence', count: k, text: msg('{name}: after the partition, the old primary finished {k} more writes started during it; the new primary does not have them, so the data diverged', { name: n.label, k: k * this.scalePlan.k }) });
   }
 
   /** FIFO queue: this message is done (or gone): the next one of its group may be delivered. */
@@ -4290,6 +4620,11 @@ export class Simulation {
     qs.msgs.push(next);
     this.dispatch(qs);
   }
+
+  private onVisible = (arg: unknown): void => {
+    const m = arg as QMsg;
+    this.reappear(m.qs, m);
+  };
 
   /** at-least-once: a delivered message that was not deleted in time becomes visible again, or goes to the DLQ. */
   private reappear(qs: QueueNodeState, m: QMsg): void {
@@ -4343,12 +4678,10 @@ export class Simulation {
     inst.touch(this.now);
     msg.receives++;
     if (alo) {
-      const gen = ++msg.gen;
       msg.hidden = true;
       qs.hidden++;
-      this.at(this.now + qn.num('visibilityTimeoutMs'), () => {
-        if (msg.gen === gen) this.reappear(qs, msg);
-      });
+      // one timer at a time: a hidden message is delivered again only after it became visible
+      msg.timer = this.after(qs.hideLane, qn.num('visibilityTimeoutMs'), this.onVisible, msg);
     }
     const failed = (): void => {
       edge.w.fail++;
@@ -4361,45 +4694,31 @@ export class Simulation {
       this.freeGroup(qs, msg);
     };
 
-    const job: Job = {
-      req: msg.req,
-      op: msg.op,
-      tq: msg.tVis, // waiting in the queue counts as this worker pool's wait
-      ts: 0,
-      dead: false,
-      run: (j, i) => {
-        // delivery latency is part of the hold
-        this.at(this.now + edge.latency, () => {
-          if (j.dead) return;
-          this.runJob(j, i, (o) => {
-            if (!o.ok) return failed();
-            edge.w.ok++;
-            // the message already went to the DLQ or expired: the work happened, but it stays a failure
-            if (msg.dead) return;
-            if (msg.acked) {
-              qn.w.duplicates++; // another delivery already did (and deleted) it
-              return;
-            }
-            msg.acked = true;
-            this.freeGroup(qs, msg);
-            if (msg.hidden) {
-              msg.hidden = false;
-              qs.hidden--;
-            }
-            qn.w.asyncOk++;
-            const lat = this.now - msg.tEnq;
-            this.g.asyncDone++;
-            this.wAsyncHist.add(lat);
-            if (this.sentInMeasure(msg.tEnq)) this.asyncHist.add(lat);
-          });
-        });
-      },
-      fail: (reason) => {
-        worker.w.origin[reason]++;
-        worker.w.fail++;
-        failed();
-      },
-    };
+    const job = new Job('message', msg.req, msg.op, inst, msg.tVis /* waiting in the queue counts as this worker pool's wait */, (o) => {
+      if (!o.ok) return failed();
+      edge.w.ok++;
+      // the message already went to the DLQ or expired: the work happened, but it stays a failure
+      if (msg.dead) return;
+      if (msg.acked) {
+        qn.w.duplicates++; // another delivery already did (and deleted) it
+        return;
+      }
+      msg.acked = true;
+      if (msg.timer >= 0) this.q.cancel(qs.hideLane, msg.timer);
+      this.freeGroup(qs, msg);
+      if (msg.hidden) {
+        msg.hidden = false;
+        qs.hidden--;
+      }
+      qn.w.asyncOk++;
+      const lat = this.now - msg.tEnq;
+      this.g.asyncDone++;
+      this.wAsyncHist.add(lat);
+      if (this.sentInMeasure(msg.tEnq)) this.asyncHist.add(lat);
+    }, undefined, false);
+    job.failed = failed;
+    job.lane = edge.lane;
+    job.deliveryMs = edge.latency;
     this.start(inst, job);
   }
 
@@ -4478,7 +4797,7 @@ export class Simulation {
       cb.opens++;
     }
     const v = { name: n.label };
-    const text = state === 'open' ? t('{name} opens, downstream calls stop', v) : state === 'half_open' ? t('{name} starts the half-open probe', v) : t('{name} closes, back to normal', v);
+    const text = state === 'open' ? msg('{name} opens, downstream calls stop', v) : state === 'half_open' ? msg('{name} starts the half-open probe', v) : msg('{name} closes, back to normal', v);
     this.log({ node: n.id, type: `cb_${state}`, text });
   }
 
@@ -4626,13 +4945,18 @@ export class Simulation {
 
   /** Windows completed since the last call. */
   drainWindows(): WindowStat[] {
-    const out = this.windows.slice(this.windowsRead).map((w) => this.full(w));
+    const out = this.windowsFrom(this.windowsRead);
     this.windowsRead = this.windows.length;
     return out;
   }
 
+  /** Windows completed after the first `from`. */
+  windowsFrom(from: number): WindowStat[] {
+    return this.windows.slice(from).map((w) => this.full(w));
+  }
+
   allWindows(): WindowStat[] {
-    return this.windows.map((w) => this.full(w));
+    return this.windowsFrom(0);
   }
 
   /** A window with its counts at full size (a copy when k > 1). */
@@ -4648,6 +4972,11 @@ export class Simulation {
   }
 
   drainTimeline(from: number): TimelineEvent[] {
+    return sayTimeline(this.rawTimeline(from));
+  }
+
+  /** The timeline as message ids (a worker sends this; the page says it in its language). */
+  rawTimeline(from: number): TimelineEvent<EngineText>[] {
     return this.timeline.slice(from);
   }
 
@@ -4683,6 +5012,11 @@ export class Simulation {
   }
 
   result(): SimResult {
+    return sayResult(this.rawResult());
+  }
+
+  /** The result with its texts as message ids (a worker sends this; the page says it in its language). */
+  rawResult(): SimResult<EngineText> {
     const r = scaleResult(this.resultRaw(), this.scalePlan);
     if (this.scalePlan.k > 1) {
       r.scale = this.scalePlan.k;
@@ -4692,17 +5026,17 @@ export class Simulation {
     return r;
   }
 
-  private resultRaw(): SimResult {
+  private resultRaw(): SimResult<EngineText> {
     // Windows inside [measureFromMs, measureToMs) are summed; a truncated run measures what it reached.
     const measuredMs = Math.max(1, Math.min(this.now, this.measureToMs) - this.measureFromMs);
     const measuredS = measuredMs / 1000;
     const trafficMs = measuredMs;
-    const nodes: Record<string, NodeResult> = {};
+    const nodes: Record<string, NodeResult<EngineText>> = {};
     this.displacedUpstream = null;
-    let bottleneck: SimResult['bottleneck'] = null;
+    let bottleneck: SimResult<EngineText>['bottleneck'] = null;
     let worst = -1;
     let queueBottleneck = false;
-    const candidates = new Map<string, NonNullable<SimResult['bottleneck']>>();
+    const candidates = new Map<string, NonNullable<SimResult<EngineText>['bottleneck']>>();
     const peaks = new Map<string, { util: number; t: number; queue: number }>();
     for (const w of this.windows) {
       if (!this.inMeasure(w)) continue;
@@ -4719,7 +5053,7 @@ export class Simulation {
     }
     for (const n of this.nodes) {
       const t = n.tot;
-      const r: NodeResult = {
+      const r: NodeResult<EngineText> = {
         kind: n.kind,
         label: n.label,
         arrivals: t.arrivals,
@@ -4746,7 +5080,7 @@ export class Simulation {
         let rejIdx = 0;
         let rejU = 0;
         let capA = 0;
-        const instRows: NonNullable<NodeResult['instances']> = [];
+        const instRows: NonNullable<NodeResult<EngineText>['instances']> = [];
         const balanced = n.insts.length > 1 && n.inc.some((e) => e.from.kind === 'load_balancer' && e.from.str('policy') !== 'random');
         const rrK = this.roundRobinK(n);
         for (const i of n.insts) {
@@ -4830,7 +5164,7 @@ export class Simulation {
         r.peakAtS = peak.t;
         r.peakQueue = round(peak.queue, 2);
         // a node that dropped requests because its queue was full is a stronger signal than busy time alone
-        const cand: NonNullable<SimResult['bottleneck']> = {
+        const cand: NonNullable<SimResult<EngineText>['bottleneck']> = {
           node: n.id,
           label: n.label,
           // The instance to name: the one whose full queue turned requests away, when there is one.
@@ -4930,7 +5264,7 @@ export class Simulation {
       }
     }
     this.explain(bottleneck, nodes);
-    const edges: SimResult['edges'] = {};
+    const edges: SimResult<EngineText>['edges'] = {};
     for (const e of this.edges) {
       edges[e.id] = {
         from: e.from.id,
@@ -4994,7 +5328,8 @@ export class Simulation {
         : {}),
       nodes,
       edges,
-      timeline: this.timeline,
+      // copies: scaleResult() changes the counts of a scaled run in place
+      timeline: this.timeline.map((e) => ({ ...e })),
     };
   }
 
@@ -5046,13 +5381,16 @@ export class Simulation {
     return k > 1 ? k : 0;
   }
 
-  private theory(c: number, s: InstStats, measuredMs: number, drops: boolean, balanced = false, rrK = 0): TheoryRow | undefined {
+  private theory(c: number, s: InstStats, measuredMs: number, drops: boolean, balanced = false, rrK = 0): TheoryRow<EngineText> | undefined {
     if (!s.holds || !s.started) return undefined;
     const lam = s.started / measuredMs;
     const mean = s.holdSum / s.holds;
     const varH = Math.max(0, s.holdSq / s.holds - mean * mean);
     const cs2 = mean > 0 ? varH / (mean * mean) : 0;
     const useEkm1 = c === 1 && rrK > 1;
+    const notes: EngineText[] = [];
+    if (drops) notes.push(msg('Some requests were rejected because the queue was full; the theory value assumes an unlimited queue, for reference only.'));
+    if (balanced && !useEkm1) notes.push(msg('The theory value assumes requests arrive at random; the load balancer spreads them more evenly than random, so real queues are usually shorter than the theory.'));
     const th = useEkm1 ? ekm1(lam, mean, rrK) : mgc(lam, mean, c, cs2, 1);
     return {
       model: useEkm1 ? `E_${rrK}/M/1` : c === 1 ? 'M/G/1' : 'M/G/c',
@@ -5064,11 +5402,7 @@ export class Simulation {
       waitMs: th.stable ? round(th.waitMs, 3) : null,
       simWaitMs: round(s.waitSum / s.started, 3),
       simPWait: round(s.waited / s.started, 4),
-      note:
-        [
-          drops ? t('Some requests were rejected because the queue was full; the theory value assumes an unlimited queue, for reference only.') : '',
-          balanced && !useEkm1 ? t('The theory value assumes requests arrive at random; the load balancer spreads them more evenly than random, so real queues are usually shorter than the theory.') : '',
-        ].join('') || undefined,
+      note: notes.length ? phrase(notes, '') : undefined,
     };
   }
 
@@ -5077,7 +5411,7 @@ export class Simulation {
    * Without it a run where a rate limiter or breaker rejected half the traffic reads
    * "no component is near its limit", which hides the main thing that happened.
    */
-  private failureSource(b: NonNullable<SimResult['bottleneck']>, nodes: SimResult['nodes']): string {
+  private failureSource(b: NonNullable<SimResult<EngineText>['bottleneck']>, nodes: SimResult<EngineText>['nodes']): EngineText {
     const total = FAIL_REASONS.reduce((a, r) => a + this.gTot.fail[r], 0);
     if (total === 0 || total < this.gTot.offered * 0.01) return '';
     let top: { id: string; reason: FailReason; n: number } | null = null;
@@ -5104,18 +5438,18 @@ export class Simulation {
     const share = Math.round((top.n / Math.max(1, all)) * 100);
     const n = top.n.toLocaleString('en-US');
     // a timeout is counted at the caller that gave up, so name it as the one waiting
-    if (top.reason === 'timeout') return t('Most failures are {name} giving up after waiting too long ({n} timeouts, {share}% of failures): the downstream responds too slowly.', { name: nodes[top.id].label, n, share });
-    return t('Most failures come from {name}: {reason}, {n} ({share}% of failures). {why}.', { name: nodes[top.id].label, reason: t(FAIL_LABEL[top.reason]), n, share, why: t(why[top.reason]) });
+    if (top.reason === 'timeout') return msg('Most failures are {name} giving up after waiting too long ({n} timeouts, {share}% of failures): the downstream responds too slowly.', { name: nodes[top.id].label, n, share });
+    return msg('Most failures come from {name}: {reason}, {n} ({share}% of failures). {why}.', { name: nodes[top.id].label, reason: msg(FAIL_LABEL[top.reason]), n, share, why: msg(why[top.reason]) });
   }
 
   /** The bottleneck's text, from the numbers of the result (at full size when the run was scaled). */
-  private explain(b: SimResult['bottleneck'], nodes: SimResult['nodes']): void {
+  private explain(b: SimResult<EngineText>['bottleneck'], nodes: SimResult<EngineText>['nodes']): void {
     if (!b) return;
     const parts = [this.why(b, nodes[b.node], nodes), this.failureSource(b, nodes)].filter(Boolean);
-    b.why = parts.join(getLocaleInfo().wordSeparator);
+    b.why = phrase(parts);
   }
 
-  private why(b: NonNullable<SimResult['bottleneck']>, r: NodeResult, nodes?: SimResult['nodes']): string {
+  private why(b: NonNullable<SimResult<EngineText>['bottleneck']>, r: NodeResult<EngineText>, nodes?: SimResult<EngineText>['nodes']): EngineText {
     if (r.kind === 'queue') {
       // A FIFO queue whose workers are idle: a message that keeps failing holds its group, and the
       // messages behind it wait (head-of-line blocking). More workers do not help.
@@ -5123,11 +5457,11 @@ export class Simulation {
       if (r.holBlocked && (!worker || worker.peak < 0.7)) {
         // (no failed delivery: the groups are too few for the traffic)
         if (!this.byId.get(b.node)?.queue?.failedRx) {
-          return t('{name} keeps filling up ({k} messages left at the end): the workers are not busy. A group handles one message at a time and there are too few groups, so messages wait for the one before them in the same group.', { name: b.label, k: r.queueDepthEnd ?? 0 });
+          return msg('{name} keeps filling up ({k} messages left at the end): the workers are not busy. A group handles one message at a time and there are too few groups, so messages wait for the one before them in the same group.', { name: b.label, k: r.queueDepthEnd ?? 0 });
         }
-        return t('{name} keeps growing ({k} messages at the end): the workers are not busy. A message that keeps failing holds its group, and the messages behind it in the group wait (head-of-line blocking).', { name: b.label, k: r.queueDepthEnd ?? 0 });
+        return msg('{name} keeps growing ({k} messages at the end): the workers are not busy. A message that keeps failing holds its group, and the messages behind it in the group wait (head-of-line blocking).', { name: b.label, k: r.queueDepthEnd ?? 0 });
       }
-      return t('Messages pile up in {name} ({k} left at the end): workers process slower than writes.', { name: b.label, k: r.queueDepthEnd ?? 0 });
+      return msg('Messages pile up in {name} ({k} left at the end): workers process slower than writes.', { name: b.label, k: r.queueDepthEnd ?? 0 });
     }
     const pct = (x: number) => `${Math.round(x * 100)}%`;
     const count = r.instances?.length ?? 1;
@@ -5135,25 +5469,25 @@ export class Simulation {
     const pool = count > 1 && r.utilization !== undefined && (r.maxInstanceUtilization ?? b.utilization) <= r.utilization * 1.15;
     const role = b.instance !== undefined && r.instances ? r.instances.find((x) => x.idx === b.instance)?.role || `#${b.instance}` : '';
     // an autoscaled pool has a row for every instance it may start: the count would be its maximum
-    const who = pool ? (r.autoscale ? t('{name} (every running instance is busy)', { name: b.label }) : t('{name} ({k} instances all busy)', { name: b.label, k: count })) : role ? `${b.label} ${role}` : b.label;
+    const who = pool ? (r.autoscale ? msg('{name} (every running instance is busy)', { name: b.label }) : msg('{name} ({k} instances all busy)', { name: b.label, k: count })) : role ? phrase([b.label, role], ' ') : b.label;
     const util = pool ? (r.utilization ?? b.utilization) : b.utilization;
     const queued = Math.round(r.peakQueue ?? 0);
     const dropped = r.origin.queue_full;
-    const parts: string[] = [];
+    const parts: EngineText[] = [];
     if (b.peakUtilization >= 0.95) {
-      if (util >= 0.9) parts.push(t('{name} is saturated almost all the time (average busy {u}); requests queue here.', { name: who, u: pct(util) }));
-      else parts.push(t('{name} is saturated around second {s} (busy {peak} at that second, {q} queued); average busy over the window is {u}.', { name: who, s: Math.round(b.peakAtS), peak: pct(b.peakUtilization), q: queued.toLocaleString('en-US'), u: pct(util) }));
+      if (util >= 0.9) parts.push(msg('{name} is saturated almost all the time (average busy {u}); requests queue here.', { name: who, u: pct(util) }));
+      else parts.push(msg('{name} is saturated around second {s} (busy {peak} at that second, {q} queued); average busy over the window is {u}.', { name: who, s: Math.round(b.peakAtS), peak: pct(b.peakUtilization), q: queued.toLocaleString('en-US'), u: pct(util) }));
     } else if (b.peakUtilization >= 0.7) {
-      parts.push(t('{name} is the busiest component at {peak} and the closest to its limit; if traffic rises, requests queue here first.', { name: who, peak: pct(b.peakUtilization) }));
+      parts.push(msg('{name} is the busiest component at {peak} and the closest to its limit; if traffic rises, requests queue here first.', { name: who, peak: pct(b.peakUtilization) }));
     } else {
-      return t('No component is near its limit right now; the busiest is {name} ({peak} at its busiest).', { name: who, peak: pct(b.peakUtilization) });
+      return msg('No component is near its limit right now; the busiest is {name} ({peak} at its busiest).', { name: who, peak: pct(b.peakUtilization) });
     }
-    if (dropped) parts.push(t('{k} requests were rejected because the queue was full.', { k: dropped.toLocaleString('en-US') }));
+    if (dropped) parts.push(msg('{k} requests were rejected because the queue was full.', { k: dropped.toLocaleString('en-US') }));
     if (this.displacedUpstream?.to === b.node && nodes) {
       const up = nodes[this.displacedUpstream.from];
       if (up && up.origin.queue_full > 0) {
         parts.push(
-          t('{k} requests at upstream {up} were rejected because its queue was full while waiting on {name}.', {
+          msg('{k} requests at upstream {up} were rejected because its queue was full while waiting on {name}.', {
             up: up.label,
             k: up.origin.queue_full.toLocaleString('en-US'),
             name: b.label,
@@ -5164,22 +5498,21 @@ export class Simulation {
     // In the blocking model a slot is held while waiting for downstream calls. Say so when that dominates.
     const own = this.ownWorkMs(b.node);
     if (this.isWaitingOnDownstream(b.node, r)) {
-      parts.push(t('Each request holds a thread for {hold} ms on average, but its own work takes only about {own} ms; the rest of the time it waits for the downstream.', { hold: round(r.holdMs!, 1), own: round(own!, 1) }));
+      parts.push(msg('Each request holds a thread for {hold} ms on average, but its own work takes only about {own} ms; the rest of the time it waits for the downstream.', { hold: round(r.holdMs!, 1), own: round(own!, 1) }));
       const down = this.busiestDownstream(b.node);
-      if (down && down.peak >= 0.7) parts.push(t('The busiest downstream is {name} (peak {peak}).', { name: down.label, peak: pct(down.peak) }));
-      else parts.push(t('Downstream is not very busy, but it responds slowly (for example slow, timeout or retry).'));
+      if (down && down.peak >= 0.7) parts.push(msg('The busiest downstream is {name} (peak {peak}).', { name: down.label, peak: pct(down.peak) }));
+      else parts.push(msg('Downstream is not very busy, but it responds slowly (for example slow, timeout or retry).'));
     }
-    // Chinese sentences end in 。 and join without a space; English ones need one.
-    return parts.join(getLocaleInfo().wordSeparator);
+    return phrase(parts);
   }
 
   /** The busiest station reachable downstream of `id`, by peak window utilisation. */
-  private busiestDownstream(id: string): { label: string; peak: number } | null {
+  private busiestDownstream(id: string): { label: EngineText; peak: number } | null {
     const start = this.byId.get(id);
     if (!start) return null;
     const seen = new Set<NodeRT>([start]);
     const todo = [start];
-    let best: { label: string; peak: number } | null = null;
+    let best: { label: EngineText; peak: number } | null = null;
     while (todo.length) {
       const n = todo.pop()!;
       for (const e of n.out) {
@@ -5201,7 +5534,7 @@ export class Simulation {
   }
 
   /** True when a node's slot hold time is dominated by waiting on downstream calls (>3× own work and >2 ms above it). Used by why(). */
-  private isWaitingOnDownstream(id: string, r: NodeResult | undefined): boolean {
+  private isWaitingOnDownstream(id: string, r: NodeResult<EngineText> | undefined): boolean {
     const own = this.ownWorkMs(id);
     return own !== null && r?.holdMs !== undefined && r.holdMs > own * 3 && r.holdMs - own > 2;
   }
@@ -5238,8 +5571,8 @@ export class Simulation {
    */
   private resolveBlockingDownstream(
     id: string,
-    nodes: SimResult['nodes'],
-    candidates: Map<string, NonNullable<SimResult['bottleneck']>>,
+    nodes: SimResult<EngineText>['nodes'],
+    candidates: Map<string, NonNullable<SimResult<EngineText>['bottleneck']>>,
     seen: Set<string>,
     winIndices: number[],
   ): string | null {
@@ -5282,6 +5615,9 @@ export class Simulation {
     return null;
   }
 }
+
+/** An instance by its role (primary, replica 1) or its number, after its component's name. */
+const instName = (i: Instance): EngineText => phrase([i.node.label, i.role || `#${i.idx}`], ' ');
 
 function round(x: number, d: number): number {
   if (!Number.isFinite(x)) return x;

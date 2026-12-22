@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { BookmarkPlus, Check, Plus, Trash2, TriangleAlert, CircleX, X } from 'lucide-react';
+import { BookmarkPlus, Check, ChevronRight, Plus, Trash2, TriangleAlert, CircleX, X } from 'lucide-react';
 import { KINDS, type ParamSpec } from '../../schema/kinds.ts';
 import { EDGE, isPercent, layout, specsOf, toggleOn, unitLabel } from '../paramLayout.ts';
 import { apiTraffic, edgeLatencyMs, ID_RE, regionsOf, STORE_KINDS, type DesignApi, type DesignEdge, type ParamSource, type ParamValue } from '../../schema/design.ts';
@@ -59,7 +59,7 @@ function ParamField({ kind, name, spec, value, onChange, placeholder, origin }: 
         const v = (value as number | undefined) ?? spec.default;
         input = (
           <div className="grid grid-cols-[1fr_5.5rem] items-start gap-2">
-            <input type="range" min={0} max={1} step={0.01} value={v} onChange={(e) => onChange(Number(e.target.value))} className="mt-1.5" aria-labelledby={id} />
+            <input type="range" min={0} max={1} step={0.01} value={v} onChange={(e) => onChange(Number(e.target.value))} className="sd-range mt-1.5" style={{ '--v': v } as React.CSSProperties} aria-labelledby={id} />
             <NumberInput value={v} min={on !== undefined ? 0.001 : 0} max={1} scale={100} unit="%" label={t('{label} (percent)', { label: t(spec.label) })} onChange={onChange} />
           </div>
         );
@@ -143,9 +143,7 @@ function ParamGroups({ kind, values, onChange, placeholder, hide, sources }: { k
             <button type="button" className="flex w-full items-baseline gap-2 text-left" aria-expanded={isOpen} onClick={() => setOpen({ ...open, [g.key]: !isOpen })}>
               <span className="font-semibold">{t(g.label)}</span>
               {!isOpen && summary && <span className="faint min-w-0 flex-1 truncate text-[13px]">{summary}</span>}
-              <span className="faint ml-auto text-[13px]" aria-hidden>
-                {isOpen ? '▾' : '▸'}
-              </span>
+              <ChevronRight size={14} className="sd-chev faint ml-auto shrink-0 self-center" data-open={isOpen || undefined} aria-hidden />
             </button>
             {isOpen &&
               g.params.map((k) => <ParamField key={k} kind={kind} name={k} spec={specs[k]} value={values[k]} placeholder={placeholder?.(k)} origin={sources?.[k]} onChange={(v) => onChange(k, v)} />)}
@@ -320,7 +318,7 @@ function NodeStats({ r }: { r: NodeResult }) {
           <Stat k={t('Drop when expired')} v={fmtN(r.expired)} hint={t('The deadline had passed when it was dequeued, so it was dropped with no wasted work')} />
         ))}
       {FAIL_REASONS.filter((k) => r.origin[k]).map((k) => (
-        <Stat key={k} k={t(FAIL_LABEL[k])} v={<span style={{ color: 'var(--bad)' }}>{fmtN(r.origin[k])}</span>} />
+        <Stat key={k} k={t(FAIL_LABEL[k])} v={<span style={{ color: 'var(--bad-ink)' }}>{fmtN(r.origin[k])}</span>} />
       ))}
       {th && (
         <div className="mt-2 border-t pt-2" style={{ borderColor: 'var(--line)' }}>
@@ -401,15 +399,15 @@ function NodeInspector({ id }: { id: string }) {
           {Icon && <Icon size={20} />}
         </div>
         <div className="min-w-0 flex-1">
-          <div className="font-semibold">{t(spec.label)}</div>
+          <div className="font-semibold leading-snug">{t(spec.label)}</div>
           <div className="faint text-[13px]">
             {spec.labelEn} · id <code>{node.id}</code>
           </div>
         </div>
-        <button className="btn" onClick={() => setSaving(saving === null ? (node.label?.trim() || t(spec.label)).slice(0, MAX_PRESET_NAME) : null)} title={t('Save as preset: then drag the same component from "My presets" on the left')} aria-label={t('Save as preset')} aria-expanded={saving !== null} data-testid="preset-save">
+        <button className="btn btn-quiet px-1.5" onClick={() => setSaving(saving === null ? (node.label?.trim() || t(spec.label)).slice(0, MAX_PRESET_NAME) : null)} title={t('Save as preset: then drag the same component from "My presets" on the left')} aria-label={t('Save as preset')} aria-expanded={saving !== null} data-testid="preset-save">
           <BookmarkPlus size={14} />
         </button>
-        <button className="btn" onClick={() => remove({ type: 'node', id })} title={t('Delete component')}>
+        <button className="btn btn-quiet px-1.5" onClick={() => remove({ type: 'node', id })} title={t('Delete component')}>
           <Trash2 size={14} />
         </button>
       </div>
@@ -658,7 +656,7 @@ function DesignInfo() {
                   <tr key={name}>
                     <td>{name}</td>
                     <td className="text-right">{fmtN(a.offered)}</td>
-                    <td className="text-right" style={a.errorRate > 0.01 ? { color: 'var(--bad)' } : undefined}>
+                    <td className="text-right" style={a.errorRate > 0.01 ? { color: 'var(--bad-ink)' } : undefined}>
                       {pct(a.errorRate)}
                     </td>
                     <td className="text-right">{fmtMs(a.latencyMs.p99)}</td>
@@ -816,7 +814,7 @@ export function Inspector() {
     <button
       role="tab"
       aria-selected={tab === x}
-      className={`relative flex-1 border-b-2 px-2 py-2 text-[14px] font-medium ${tab === x ? 'border-[var(--accent)]' : 'muted border-transparent'}`}
+      className={`relative flex-1 border-b-2 px-2 py-2 text-[14px] font-medium transition-colors ${tab === x ? 'border-[var(--accent)]' : 'faint border-transparent hover:text-[var(--ink)]'}`}
       onClick={() => open(x)}
       data-testid={`tab-${x}`}
     >
@@ -827,7 +825,7 @@ export function Inspector() {
   return (
     <aside className="panel relative flex shrink-0 flex-col border-l" style={{ width }} aria-label={t('Settings')} data-testid="right-panel">
       {handle}
-      <div role="tablist" className="flex shrink-0 border-b border-[var(--line)] px-3">
+      <div role="tablist" className="sd-tablist flex shrink-0 border-b border-[var(--line)] px-3">
         {tabBtn('design', t('Settings'))}
         {tabBtn('scenario', t('Scenario'))}
         {tabBtn('learn', t('Results'))}

@@ -6,7 +6,7 @@ This file is for people who change the web version of "Find limit". It says wher
 
 - The run bar button: `src/app/components/RunBar.tsx`.
 - The find limit panel: `FindLimitPanel` in `src/app/components/FindLimit.tsx`. The panel opens beside the canvas and does not cover it; while it is open, the right panel closes first (`src/app/App.tsx`).
-- The worker and the search entry point: `src/worker/limit.worker.ts` runs `searchCanvas()` in `src/app/findLimit.ts`, which wraps `findLimitOf()` in `src/engine/limit.ts`.
+- Search and workers: `src/app/limitSearch.ts` (`startLimitSearch()`) decides which steps to run and runs several at once; `src/worker/limit.worker.ts` runs one step (`simulatePeak()`). `searchCanvas()` in `src/app/findLimit.ts` is the same search on one thread; `tests/limit-search.test.ts` checks that both agree.
 - Coloring the component cards: `LimitRow` in `src/app/components/ComponentNode.tsx`, which reads the store's `limit` (`LimitMark`).
 - The progress note at the top of the canvas: `LimitNote` in `src/app/components/Canvas.tsx`.
 

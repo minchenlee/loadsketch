@@ -5,7 +5,7 @@
 
 import type { Lesson, Question } from './lesson.ts';
 import type { RunData } from './metrics.ts';
-import { LANGS, getLang, setLang, t, tx, type Lang } from '../i18n/index.ts';
+import { LANGS, getLang, langLoaded, setLang, t, tx, type Lang } from '../i18n/index.ts';
 
 export const GUESS_LOG_SCHEMA = 'loadsketch/guess-log@1';
 export const GUESS_LOG_KEY = 'loadsketch-guess-log';
@@ -46,12 +46,13 @@ export interface GuessEntry {
 /** What the run measured, in the current language when the entry has it. */
 export const measuredText = (e: Pick<GuessEntry, 'measured' | 'measuredIn'>): string => e.measuredIn?.[getLang()] ?? e.measured;
 
-/** `f()` in each language (the current one is restored after). */
+/** `f()` in each language at hand (the current one is restored after). */
 function inEachLang(f: () => string): Partial<Record<Lang, string>> {
   const cur = getLang();
   const out: Partial<Record<Lang, string>> = {};
   try {
     for (const l of LANGS) {
+      if (!langLoaded(l)) continue;
       setLang(l);
       out[l] = f();
     }
@@ -93,6 +94,12 @@ export function entriesForRun(lesson: Lesson, guesses: Record<string, string>, r
     });
   }
   return out;
+}
+
+/** The log with each of `full`'s texts per language put into its entry; an entry no longer in the log stays out. */
+export function withTexts(log: GuessEntry[], full: GuessEntry[]): GuessEntry[] {
+  const byId = new Map(full.map((e) => [e.id, e.measuredIn]));
+  return log.map((e) => (byId.has(e.id) ? { ...e, measuredIn: { ...e.measuredIn, ...byId.get(e.id) } } : e));
 }
 
 const topicOf = (q: Question): string => (q.topic && TOPICS[q.topic] ? q.topic : 'other');

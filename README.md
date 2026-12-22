@@ -26,6 +26,7 @@ loadsketch is a system design simulator for learning: use it to prepare for syst
 - **Discrete-event simulation.** Queues, timeouts, retries with backoff and retry budgets, circuit breakers and failures. Queueing theory values (M/G/c) are shown next to the simulated results.
 - **Find limit.** Raises steady traffic step by step until the design stops meeting its SLO (`p99 <= 1000 ms`, error rate `<= 1%`), and marks what breaks first.
 - **"Why it happened".** After every run, the simulator tells the story of the run in time order: overload, retries that multiply the load, failures, recovery or a stuck system.
+- **Find a fix.** Runs the same scenario again with one change at a time, then ranks what fixes it, what only helps and what makes it worse, with the cost of each. When no single change is enough, it tries pairs.
 - **48 examples.** Retry storm, cache stampede, gray failure, split brain, a bad config push, poison messages and more, each with a scenario and what to look at. Four come in pairs, the problem and the same system with a fix (retry storm and retry budget, for one), and a pair opens side by side.
 - **Terraform import.** Turn Terraform plan JSON into a design (ECS, Lambda, RDS, Aurora, SQS, ElastiCache, CloudFront and more). The import checks capacity first, and each finding runs as a scenario.
 
@@ -143,7 +144,10 @@ The CLI prints Chinese by default; use `--lang en` or `LOADSKETCH_LANG=en` for E
 
 ## Using the simulator
 
-- Drag a component from the left onto the canvas. Drag from the point on the right of a card to the left of another card to connect them.
+- Click components on the left one after another: each is connected to the one before it. Or drag one onto the canvas.
+- Drag from the point on the right of a card to another card to connect them, or let go over empty space to pick a new component.
+- Press **⌘K** (Ctrl+K) to find anything: components, examples, lessons, scenarios and actions. **⌘Enter** runs, **⌘D** duplicates, **⌘S** saves the design as JSON.
+- Your edits stay in this browser: a reload keeps them, and the file menu lists your recent designs.
 - Click a component or a connection to change its parameters on the right.
 - Pick a scenario and a speed at the bottom, then press **Run**. The dots on a connection are requests: blue is a read, orange is a write, red is a failure. At 1× speed or slower you see single requests.
 - **Skip to end** computes the whole run at once.

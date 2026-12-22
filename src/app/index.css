@@ -46,6 +46,22 @@
   --bad-ink: #c10007;
   --read: #056dff;
   --write: #ea580c;
+  /* text and icons in the accent colour (the fill is too dark to read as text on the dark theme) */
+  --accent-ink: #056dff;
+  /* one line per component or instance. No green, orange or red: those are states. The order keeps
+     neighbours apart for colour-blind readers, on each theme's own surface. */
+  --series-1: #2563eb;
+  --series-2: #0d9488;
+  --series-3: #c026d3;
+  --series-4: #b8860b;
+  --series-5: #7c3aed;
+  --series-6: #0891b2;
+  --series-7: #db2777;
+  --series-8: #65820d;
+  /* percentiles are one measure at three depths: one hue, stronger towards the tail */
+  --p50: #6ea3ff;
+  --p95: #1f66e5;
+  --p99: #123a99;
   --cat-traffic: #64748b;
   --cat-edge: #7c3aed;
   --cat-compute: #e07a00;
@@ -55,11 +71,13 @@
   /* kumo uses Tailwind shadow-xs / shadow-sm / shadow-lg */
   --shadow: 0 1px 2px 0 rgb(0 0 0 / 0.05);
   --shadow-sm: 0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1);
-  --shadow-lg: 0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);
+  /* two layers: a tight one that draws the edge, a wide soft one for the height */
+  --shadow-lg: 0 2px 6px -1px rgb(0 0 0 / 0.07), 0 16px 32px -8px rgb(0 0 0 / 0.14);
   --radius-sm: 4px;
   --radius-md: 6px;
   --radius-lg: 8px;
   --dur: 100ms;
+  --chev: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m9 18 6-6-6-6'/%3E%3C/svg%3E");
   /* a curve that goes a little past its end and comes back: for transforms only, never for layout */
   --spring: cubic-bezier(0.3, 1.55, 0.5, 1);
   --glass-bg: color-mix(in srgb, var(--panel) 74%, transparent);
@@ -98,17 +116,30 @@
   --bad-ink: #ff6467;
   --read: #51a2ff;
   --write: #fb923c;
+  --accent-ink: #6aaeff;
+  --series-1: #4f8ff7;
+  --series-2: #12a594;
+  --series-3: #c855d8;
+  --series-4: #b98a16;
+  --series-5: #8b6cf0;
+  --series-6: #0e9fc0;
+  --series-7: #e0528f;
+  --series-8: #7f9a22;
+  --p50: #2f62c9;
+  --p95: #5b9bff;
+  --p99: #c3dcff;
   --cat-traffic: #94a3b8;
   --cat-edge: #a78bfa;
   --cat-compute: #fbab45;
   --cat-resilience: #f87171;
   --cat-data: #e07af0;
   --cat-messaging: #f472b6;
-  --shadow: none;
+  /* a dark surface shows its height by light on its top edge, not by a shadow */
+  --shadow: inset 0 1px 0 0 rgb(255 255 255 / 0.045);
   --glass-bg: color-mix(in srgb, var(--panel) 68%, transparent);
   --dim: rgb(0 0 0 / 0.45);
   --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.3);
-  --shadow-lg: 0 10px 15px -3px rgb(0 0 0 / 0.3), 0 4px 6px -4px rgb(0 0 0 / 0.3);
+  --shadow-lg: inset 0 1px 0 0 rgb(255 255 255 / 0.06), 0 2px 6px -1px rgb(0 0 0 / 0.4), 0 20px 40px -8px rgb(0 0 0 / 0.6);
   color-scheme: dark;
 }
 
@@ -127,6 +158,14 @@ body {
   line-height: 1.4;
   -webkit-font-smoothing: antialiased;
 }
+/* scrollbars: thin, and only the thumb */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--ink-3) 38%, transparent) transparent;
+}
+::selection {
+  background: color-mix(in srgb, var(--accent) 24%, transparent);
+}
 :focus-visible {
   outline-color: var(--accent);
 }
@@ -143,6 +182,12 @@ body {
 }
 .num {
   font-variant-numeric: tabular-nums;
+}
+/* the name over a group in a list */
+.sd-group-label {
+  color: var(--ink-3);
+  font-size: 12.5px;
+  font-weight: 600;
 }
 
 /* Card (kumo LayerCard / Surface): base background, 1px line ring, shadow-xs, radius lg */
@@ -185,9 +230,28 @@ body {
 .btn:hover:not(:disabled) {
   background: var(--panel-2);
 }
+.btn > svg {
+  flex-shrink: 0;
+  stroke-width: 1.8;
+}
 .btn:focus-visible {
   outline: none;
-  box-shadow: 0 0 0 2px var(--accent);
+  box-shadow:
+    0 0 0 1px var(--panel),
+    0 0 0 3px var(--accent);
+}
+/* Quiet: no frame until the pointer or the keyboard is on it. For the ways to another place and the
+   icon buttons in a bar or a title row, so the buttons that act on the design stand out. */
+.btn-quiet {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  color: var(--ink-2);
+}
+.btn-quiet:hover:not(:disabled),
+.btn-quiet[aria-expanded='true'] {
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+  color: var(--ink);
 }
 .btn:disabled {
   opacity: 0.5;
@@ -211,10 +275,9 @@ body {
 .btn-on {
   background: var(--accent-soft);
   border-color: var(--accent);
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 :root.dark .btn-on {
-  color: var(--read);
   border-color: var(--accent);
 }
 
@@ -288,12 +351,59 @@ body {
 .sd-pill.no-dot::before {
   display: none;
 }
+.sd-dot-state { box-shadow: 0 0 0 3px color-mix(in srgb, var(--dot, transparent) 18%, transparent); }
+.sd-dot-state[data-status='running'] { --dot: var(--ok); }
+.sd-dot-state[data-status='paused'] { --dot: var(--warn); }
+.sd-dot-state[data-status='done'] { --dot: var(--accent); }
+/* met or missed, next to a number */
+.sd-verdict {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ok) 11%, transparent);
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.sd-verdict[data-ok='false'] { background: color-mix(in srgb, var(--bad) 11%, transparent); }
+/* a finding: a card with a light warning tint */
+.card.sd-note-warn {
+  border-color: color-mix(in srgb, var(--warn) 34%, var(--line-strong));
+  background: color-mix(in srgb, var(--warn) 6%, var(--panel));
+}
+/* a card that opens something: it rises a little under the pointer */
+.sd-lift { transition: border-color var(--dur), box-shadow 0.18s; }
+.sd-lift:hover, .sd-practice-item:hover {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--line-strong));
+  box-shadow: var(--shadow), 0 6px 18px -8px rgb(0 0 0 / 0.18);
+}
+/* opens and closes a part of a panel: points right when shut, down when open */
+.sd-chev { transition: transform 0.18s cubic-bezier(0.2, 0.9, 0.25, 1); }
+.sd-chev[data-open] { transform: rotate(90deg); }
+summary { list-style: none; }
+summary::-webkit-details-marker { display: none; }
+summary::before {
+  content: '';
+  display: inline-block;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin-right: 4px;
+  vertical-align: -2px;
+  background: var(--ink-3);
+  -webkit-mask: var(--chev) center / contain no-repeat;
+  mask: var(--chev) center / contain no-repeat;
+  transition: transform 0.18s cubic-bezier(0.2, 0.9, 0.25, 1);
+}
+details[open] > summary::before { transform: rotate(90deg); }
+/* find a fix: how much is left, before and after a change (data: no transition) */
+.sd-fix-bar { height: 6px; overflow: hidden; border-radius: 3px; background: var(--fill); }
+.sd-fix-bar > i { display: block; height: 100%; border-radius: 3px; }
 .sd-dot {
   display: inline-block;
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: var(--ink-3);
+  background: var(--dot, var(--ink-3));
   flex-shrink: 0;
 }
 
@@ -320,8 +430,26 @@ body {
   border-color: var(--focus-ring);
   box-shadow: 0 0 0 0.5px var(--focus-ring);
 }
-select.field {
-  padding-right: 4px;
+/* the design's name in the top bar: a title that shows its frame when it is pointed at or typed in.
+   It is as wide as the name where the browser can do that, so the file menu follows the text. */
+.sd-quiet-field {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  text-overflow: ellipsis;
+}
+.sd-quiet-field:hover:not(:focus) {
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+}
+.sd-quiet-field:focus {
+  background: var(--control);
+}
+@supports (field-sizing: content) {
+  .sd-quiet-field {
+    field-sizing: content;
+    width: auto;
+    max-width: 340px;
+  }
 }
 
 /* React Flow theming */
@@ -539,6 +667,8 @@ select.field {
   margin-right: 5px;
   vertical-align: 0;
 }
+/* before the first run: the axes wait behind "No data yet" */
+.sd-plot-empty .u-wrap { opacity: 0.4; }
 /* solid series: a filled dot; dashed series keep a dashed ring */
 .uplot .u-legend .u-marker:not([style*='dashed']) {
   border-width: 4px !important;
@@ -724,9 +854,43 @@ input[type='number']::-webkit-inner-spin-button {
 input[type='number'] {
   -moz-appearance: textfield;
 }
-input[type='range'] {
-  accent-color: var(--accent);
+/* Slider: a thin track filled up to the knob (--v is the value, 0 to 1) */
+.sd-range {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 16px;
+  background: transparent;
+  cursor: pointer;
 }
+.sd-range::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  /* the knob's centre moves over the width less one knob */
+  background: linear-gradient(var(--accent), var(--accent)) 0 / calc(8px + (100% - 16px) * var(--v)) 100% no-repeat var(--fill);
+}
+.sd-range::-moz-range-track { height: 4px; border-radius: 2px; background: var(--fill); }
+.sd-range::-moz-range-progress { height: 4px; border-radius: 2px; background: var(--accent); }
+.sd-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 16px;
+  height: 16px;
+  margin-top: -6px;
+  border: 1px solid rgb(0 0 0 / 0.12);
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.22);
+}
+.sd-range::-moz-range-thumb {
+  box-sizing: border-box;
+  width: 16px;
+  height: 16px;
+  border: 1px solid rgb(0 0 0 / 0.12);
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.22);
+}
+.sd-range:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
 
 /* Keyboard hint in tooltips and buttons */
 kbd {
@@ -820,10 +984,13 @@ kbd {
 .sd-phone [data-testid='practice-overlay'] { max-height: calc(100% - 136px); }
 /* a practice dialog entry: wraps its text (a .btn stays on one line) */
 .sd-practice-item {
-  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 12px;
-  width: 100%; padding: 10px 12px; text-align: left; cursor: pointer; transition: border-color .15s;
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 2px 12px;
+  width: 100%; padding: 10px 12px; text-align: left; cursor: pointer; transition: border-color .15s, box-shadow .18s;
 }
-.sd-practice-item:hover, .sd-practice-item.is-on { border-color: var(--accent); }
+.sd-practice-item.is-on { border-color: var(--accent); }
+.sd-practice-title { min-width: 0; }
+.sd-practice-title::first-letter { text-transform: uppercase; }
+.sd-practice-about { grid-column: 1 / -1; }
 .sd-practice-item:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .sd-practice-state { font-size: 12px; white-space: nowrap; padding-top: 2px; }
 
@@ -846,7 +1013,8 @@ kbd {
   animation: sd-fade-in 0.18s ease backwards;
 }
 .sd-dialog {
-  background: color-mix(in srgb, var(--chrome) 86%, transparent);
+  /* thick: people read in it, and the dimmed app must not grey the text's background */
+  background: color-mix(in srgb, var(--chrome) 96%, transparent);
   -webkit-backdrop-filter: blur(24px) saturate(1.6);
   backdrop-filter: blur(24px) saturate(1.6);
   animation: sd-pop 0.32s var(--spring) backwards;
@@ -892,7 +1060,7 @@ kbd {
 /* the left panel leaves to the left: its right edge stays on the moving edge */
 .sd-slide[data-anchor='end'] > div { justify-content: flex-end; }
 @media (prefers-reduced-motion: reduce) {
-  .btn, .sd-pal, .sd-pal .sd-icon, .sd-switch > span, .react-flow__controls-button svg, .sd-slide { transition: none; }
+  .btn, .sd-chev, summary::before, .sd-lift, .sd-practice-item, .sd-pal, .sd-pal .sd-icon, .sd-switch > span, .react-flow__controls-button svg, .sd-slide { transition: none; }
   .sd-menu, .card.sd-float, .card.sd-over, .sd-backdrop, .sd-dialog, .sd-backdrop[data-closing], .sd-backdrop[data-closing] .sd-dialog { animation: none; }
 }
 
@@ -917,13 +1085,12 @@ kbd {
 }
 /* above an open drawer: the play controls only; the scenario is in the drawer's own tab */
 .sd-runcard[data-up] .sd-run-break,
-.sd-runcard[data-up] .sd-run-break ~ *:not(.sd-run-error) { display: none !important; }
+.sd-runcard[data-up] .sd-run-break ~ * { display: none !important; }
 /* the zoom buttons stay clear of the card */
 .sd-phone .react-flow__controls { margin-bottom: 118px; }
 .sd-phone .react-flow__attribution { display: none; }
 .sd-phone .sd-run-break { display: block; flex-basis: 100%; height: 0; }
 .sd-phone .sd-run-scenario { flex: 1; width: auto; }
-.sd-phone .sd-run-error { flex-basis: 100%; margin: 0; white-space: normal; }
 /* Find limit goes at the end of the first row: the second is the scenario's, which needs the width to be read */
 .sd-phone .sd-run-break, .sd-phone .sd-run-break ~ * { order: 1; }
 .sd-phone .sd-run-break ~ .sd-run-limit { order: 0; margin-left: auto; }
@@ -967,7 +1134,7 @@ kbd {
   color: var(--ink-3);
   transition: color var(--dur);
 }
-.sd-tab[aria-pressed='true'] { color: var(--accent); }
+.sd-tab[aria-pressed='true'] { color: var(--accent-ink); }
 /* floats over the canvas: glass. It covers the lower part, so the component being changed stays in view */
 .sd-drawer {
   position: absolute;
@@ -978,7 +1145,8 @@ kbd {
   height: var(--drawer-h);
   border-top: 1px solid var(--line-strong);
   border-radius: 16px 16px 0 0;
-  background: var(--glass-bg);
+  /* thicker than other glass: whole forms are read on it, and cards on the canvas must not stain it */
+  background: color-mix(in srgb, var(--panel) 93%, transparent);
   -webkit-backdrop-filter: var(--glass-blur);
   backdrop-filter: var(--glass-blur);
   box-shadow: 0 -12px 32px -12px rgb(0 0 0 / 0.3);
@@ -999,7 +1167,7 @@ kbd {
 /* the desktop panels inside a drawer: full width, no frame of their own */
 .sd-drawer-body > aside.panel { flex: 1; width: 100% !important; min-height: 0; border: 0; background: transparent; }
 .sd-drawer-body [data-testid='right-resize'] { display: none; }
-.sd-drawer-body > aside[data-testid='find-limit'] { flex: 1; width: 100% !important; height: auto; min-height: 0; border: 0; background: transparent; }
+.sd-drawer-body > aside[data-testid='find-limit'], .sd-drawer-body > aside[data-testid='find-fix'] { flex: 1; width: 100% !important; height: auto; min-height: 0; border: 0; background: transparent; }
 .sd-drawer-body > section.panel { flex-direction: column; height: auto; border: 0; background: transparent !important; }
 .sd-drawer-body [data-testid='metrics-side'] { width: 100%; overflow: visible; }
 .sd-drawer-body .sd-charts { flex: none; flex-direction: column; overflow: visible; }

@@ -23,8 +23,11 @@ Tokens are defined in `:root` and `:root.dark` in `src/app/index.css`. The color
 | `--line`, `--line-strong` | Dividers, borders |
 | `--ink`, `--ink-2`, `--ink-3` | Text: primary, secondary, supporting |
 | `--accent` | Selection, the primary button, focus |
+| `--accent-ink` | Text and icons in the accent colour (on the dark theme `--accent` is too dark to read as text) |
 | `--ok`, `--warn`, `--bad` | Status. Only for status |
 | `--cat-traffic` … `--cat-messaging` | Component category colors. Only for a component's icon, card and handles |
+| `--series-1` … `--series-8` | One chart line per component or instance (`PALETTE` in `src/app/ui.ts`). No green, orange or red: those mean a state. The order is fixed so that neighbours stay apart for colour-blind readers, checked on both themes. From the ninth line the colours repeat, dashed |
+| `--p50`, `--p95`, `--p99` | Latency percentiles: one measure at three depths, so one hue, stronger towards the tail |
 | `--edge` | Edges and arrows |
 | `--glass-bg` | Glass background (a translucent `--panel`) |
 | `--glass-blur` | Glass blur (the `backdrop-filter` value) |
@@ -44,8 +47,9 @@ Tokens are defined in `:root` and `:root.dark` in `src/app/index.css`. The color
 | Other cards and buttons floating over the canvas (the design check; the read-through hint when a cache connects to a database: below the canvas on desktop, above it on phones, clear of the run card and the drawer) | `.card.sd-over`, `.btn.sd-over` | Pops out of the top left corner |
 | The canvas zoom buttons | `.react-flow__controls` | |
 | Dropdowns and action menus | `.sd-menu` | |
+| Messages on the canvas (errors, notices, the read-through hint) | `.card.sd-over` in the `Messages` stack of `src/app/components/Canvas.tsx` | One stack: bottom of the canvas, on a phone its top. An error is shown in full, never cut, with a button to its cause |
 | Chart hover tooltips | `.sd-tip` | |
-| Dialogs | `.sd-backdrop` around `.sd-dialog` | The mask blurs the app behind it; the dialog is thick glass |
+| Dialogs | `.sd-backdrop` around `.sd-dialog` | The mask blurs the app behind it; the dialog is thick glass. It is 96% opaque, because people read in it and the grey backdrop must not show through; the phone drawer is 93% for the same reason |
 
 A new overlay uses `--glass-bg` with `--glass-blur`. Don't write new opacity or blur values of your own.
 
@@ -73,6 +77,8 @@ A new overlay uses `--glass-bg` with `--glass-blur`. Don't write new opacity or 
 | When | How | Where |
 |---|---|---|
 | A button is pressed | Shrinks to 0.955, springs back on release | `.btn:active` |
+| A group or a `<details>` opens or closes | The arrow turns 90 degrees in 0.18 s, no spring | `.sd-chev`, `summary::before` |
+| The pointer is on a card that can be clicked | Bluer border, deeper shadow | `.sd-lift`, `.sd-practice-item` |
 | A switch toggles | The knob moves with `--spring` | `.sd-switch` |
 | A menu opens | Grows out of the button's corner (`sd-pop`) | `.sd-menu` |
 | A dialog opens and closes | Springs in; on close it shrinks back for 0.14 s, then is removed | `.sd-dialog`, `useExit()` in `src/app/modal.ts` |
@@ -132,6 +138,8 @@ The top bar holds only things used every day. The order and grouping are fixed:
 - **At most 4 buttons with text** (Examples, Practice, Course, Share). Everything else is an icon or goes into a menu. "Course" was added at the user's request (2026-11-18, links to `/learn/`; icon only below 1024px wide; in the "More" menu on phones; hidden in embed); the limit used to be 3, so change this rule before adding another.
 - **Actions on this design** (new design, open, import, save) go in the File menu next to the design name.
 - **Things set once and rarely changed** (language, dark/light) go in the "More" menu.
+- **A frame shows weight.** Links to other places (Examples, Practice, Course, GitHub) and menu buttons use `.btn-quiet`, with no frame. Actions on this design (Share) have one. The course and intro bars follow the same rule.
+- The design name looks like a title. Its frame shows on hover and while editing (`.sd-quiet-field`), and its width follows the text.
 - For a new feature, ask first: does it belong in the File menu, the More menu, or does it really need its own button? The default answer is a menu.
 - Menus use `Menu` from `src/app/components/Menu.tsx`. Dropdown pickers use `Select` from `src/app/components/Select.tsx`.
 
@@ -139,7 +147,12 @@ The top bar holds only things used every day. The order and grouping are fixed:
 
 | Need | Use |
 |---|---|
-| Button | `.btn`; add `.btn-primary` for the main action; add `.btn-on` for the on state |
+| Button | `.btn`; add `.btn-primary` for the main action; add `.btn-on` for the on state; icon buttons in a bar and close buttons add `.btn-quiet` (a background on hover only) |
+| The name of a group in a list | `.sd-group-label` |
+| A slider for a ratio | `<input type="range">` with `.sd-range` and `--v` (the value, 0 to 1) |
+| A disclosure arrow | `ChevronRight` with `.sd-chev`; `<details>` has one already. No ▾ ▸ characters |
+| Met or missed | `.sd-verdict` |
+| A finding (for example the bottleneck) | `.card.sd-note-warn` |
 | A group of exclusive or related small buttons | `.seg` around `.btn` |
 | Text input | `.field` |
 | Dropdown picker | `Select` from `src/app/components/Select.tsx` (not the native `<select>`) |
@@ -167,7 +180,14 @@ The top bar holds only things used every day. The order and grouping are fixed:
 - **Dialogs** nearly fill the screen on phones; multi-column content becomes one column (the example browser's categories become a row of buttons that scrolls sideways); the header's description text moves to a line under the title (`.sd-dialog-head`, `.sd-dialog-sub`).
 - Embed mode (`?embed=1`) does not use the phone layout.
 
-## 9. UI change checklist
+## 9. Charts (`src/app/components/Chart.tsx`)
+
+- Only horizontal grid lines (`--line`). The event marks are the only vertical lines, so they stand out.
+- A small chart's title stays on one line and is cut when it is too long (the tooltip and the big chart show it whole): a second line would push the time axis out of the card. What is in brackets is in quieter text.
+- With no data yet, the axes are faded.
+- A 1440 px window has room for the numbers on the left and three whole charts (each at least 360 px wide).
+
+## 10. UI change checklist
 
 1. Colors and spacing use tokens, with no hard-coded values.
 2. New overlays use `--glass-bg` and `--glass-blur`; fixed surfaces and data don't use glass.

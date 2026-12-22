@@ -11,7 +11,9 @@ import { LangMenu } from '../app/components/LangMenu.tsx';
 import './site.css';
 import logoBlack from '../app/assets/logo-black.svg';
 import logoWhite from '../app/assets/logo-white.svg';
-import { getLocaleInfo, pickLang, setLang, t, tx, type Lang } from '../i18n/index.ts';
+import { getLocaleInfo, setLang, t, tx, type Lang } from '../i18n/index.ts';
+import { pageLang } from '../i18n/boot.ts';
+import { whenLoaded } from '../i18n/page.ts';
 import { REPO } from '../repo.ts';
 
 const APP = './app/';
@@ -20,17 +22,6 @@ const LEARN = './learn/';
 type Theme = 'light' | 'dark';
 
 /** The same order as the simulator: ?lang=, then the saved choice, then the browser language. */
-function initialLang(): Lang {
-  const q = new URLSearchParams(location.search).get('lang');
-  if (q) return pickLang(q);
-  try {
-    const saved = localStorage.getItem('loadsketch-lang');
-    if (saved) return pickLang(saved);
-  } catch {
-    /* private mode */
-  }
-  return pickLang(navigator.language);
-}
 const save = (key: string, value: string) => {
   try {
     localStorage.setItem(key, value);
@@ -452,16 +443,17 @@ Bottleneck: API server (3 instances all busy) is saturated around
 second 22 (busy 100% at that second, 1,497 queued).`;
 
 function Site() {
-  const [lang, setL] = useState<Lang>(initialLang);
+  const [lang, setL] = useState<Lang>(pageLang);
   const [theme, setTheme] = useState<Theme>(() => (document.documentElement.classList.contains('dark') ? 'dark' : 'light'));
   setLang(lang);
   useEffect(() => {
     document.documentElement.lang = getLocaleInfo(lang).htmlLang;
   }, [lang]);
-  const pickLanguage = (code: Lang) => {
-    save('loadsketch-lang', code);
-    setL(code);
-  };
+  const pickLanguage = (code: Lang) =>
+    whenLoaded(code, () => {
+      save('loadsketch-lang', code);
+      setL(code);
+    });
   const flipTheme = () => {
     const th: Theme = theme === 'dark' ? 'light' : 'dark';
     document.documentElement.classList.toggle('dark', th === 'dark');
@@ -478,15 +470,15 @@ function Site() {
           <img src={logoWhite} alt="" width={26} height={26} className="hidden shrink-0 dark:block" />
           <span className="site-word text-[16px] font-semibold">loadsketch</span>
           <span className="flex-1" />
-          <LangMenu lang={lang} pick={pickLanguage} testid="site-lang" className="btn" labelClass="hidden sm:inline" />
-          <button className="btn" onClick={flipTheme} aria-label={t('Dark / light')} title={t('Dark / light')} data-testid="site-theme">
+          <LangMenu lang={lang} pick={pickLanguage} testid="site-lang" className="btn btn-quiet" labelClass="hidden sm:inline" />
+          <button className="btn btn-quiet" onClick={flipTheme} aria-label={t('Dark / light')} title={t('Dark / light')} data-testid="site-theme">
             {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
           </button>
-          <a className="btn" href={LEARN} aria-label={t('Course')} data-testid="site-course">
+          <a className="btn btn-quiet" href={LEARN} aria-label={t('Course')} data-testid="site-course">
             <GraduationCap size={16} />
             <span className="hidden sm:inline">{t('Course')}</span>
           </a>
-          <a className="btn site-wide" href={REPO}>
+          <a className="btn btn-quiet site-wide" href={REPO}>
             <Code size={16} />
             GitHub
           </a>

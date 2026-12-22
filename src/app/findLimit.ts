@@ -50,7 +50,7 @@ export const NO_WORK = () => t('The traffic reaches no component that handles re
  *  search with a failing step is a result as it is (nothing behind a load balancer: it fails at once). */
 export const noWork = (r: LimitResult, worked: boolean): boolean => !worked && r.firstFailRps === undefined && !r.stopped;
 
-/** The search the worker runs: the checks of a run (the only thing that turns a design away before it
+/** The search on one thread: the checks of a run (the only thing that turns a design away before it
  *  runs), then the whole search, noting whether any step reached a component that does work. A sample
  *  that saw no work is not a reason to stop: a rare path (a CDN miss) can show up at higher traffic. */
 export function searchCanvas(d: Design, s: Scenario, onStep?: (step: LimitStep, k: number, util: Record<string, number>) => void, o: LimitOptions = {}): { result: LimitResult; noWork: boolean } | { problems: string[] } {
@@ -68,7 +68,7 @@ export function searchCanvas(d: Design, s: Scenario, onStep?: (step: LimitStep, 
 /** The dialog's state; `k` of a step: it ran at 1/k of the traffic and capacity; `util`: each
  *  component's busy share while the step's traffic ran (loadUtilization()). */
 export type LimitState = { phase: 'running' | 'done' | 'cancelled' | 'error' | 'invalid'; steps: (LimitStep & { k: number; util: Record<string, number> })[]; result?: LimitResult; noWork?: boolean; error?: string; problems?: string[] };
-/** What the worker sends (src/worker/limit.worker.ts). */
+/** What the search tells the panel as it goes (src/app/limitSearch.ts). */
 export type LimitReply = { type: 'step'; step: LimitStep; k: number; util: Record<string, number> } | { type: 'done'; result: LimitResult; noWork: boolean } | { type: 'invalid'; problems: string[] } | { type: 'error'; error: string };
 
 /** The state after a reply: only a running search changes (a reply already queued when it was

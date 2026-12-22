@@ -15,7 +15,9 @@ import { GithubMark } from '../app/components/GithubMark.tsx';
 import { REPO } from '../repo.ts';
 import logoBlack from '../app/assets/logo-black.svg';
 import logoWhite from '../app/assets/logo-white.svg';
-import { getLocaleInfo, pickLang, setLang, t, tx, type Lang } from '../i18n/index.ts';
+import { getLocaleInfo, setLang, t, tx, type Lang } from '../i18n/index.ts';
+import { pageLang } from '../i18n/boot.ts';
+import { whenLoaded } from '../i18n/page.ts';
 import { useExit, useModal } from '../app/modal.ts';
 import { judge, runOf, sameScenario, type Challenge, type Lesson, type PracticeLink, type Question, type Verdict } from '../learn/lesson.ts';
 import { INCIDENT_BY_ID } from '../learn/oncall.ts';
@@ -46,17 +48,6 @@ const SITE = 'https://loadsketch.mclee.dev';
 type Theme = 'light' | 'dark';
 
 /** The same order as the simulator: ?lang=, then the saved choice, then the browser language. */
-function initialLang(): Lang {
-  const q = new URLSearchParams(location.search).get('lang');
-  if (q) return pickLang(q);
-  try {
-    const saved = localStorage.getItem('loadsketch-lang');
-    if (saved) return pickLang(saved);
-  } catch {
-    /* private mode */
-  }
-  return pickLang(navigator.language);
-}
 const save = (key: string, value: string) => {
   try {
     localStorage.setItem(key, value);
@@ -134,7 +125,7 @@ function Bar({ lang, theme, onLang, onTheme, onHome, onGlossary, charts, panel }
         <span className="course-wide text-[16px] font-semibold">loadsketch</span>
       </a>
       {onHome ? (
-        <button className="btn min-w-0" onClick={onHome} data-testid="course-home">
+        <button className="btn btn-quiet min-w-0" onClick={onHome} data-testid="course-home">
           <ArrowLeft size={16} className="shrink-0" />
           <span className="truncate">{t('All lessons')}</span>
         </button>
@@ -161,21 +152,21 @@ function Bar({ lang, theme, onLang, onTheme, onHome, onGlossary, charts, panel }
           )}
         </button>
       )}
-      <button className="btn ml-auto shrink-0" onClick={onGlossary} aria-label={t('Glossary')} title={t('Glossary')} data-testid="course-glossary-open">
+      <button className="btn btn-quiet ml-auto shrink-0" onClick={onGlossary} aria-label={t('Glossary')} title={t('Glossary')} data-testid="course-glossary-open">
         <BookOpen size={16} />
         <span className="course-wide">{t('Glossary')}</span>
       </button>
       {charts && (
-        <button className={`btn shrink-0 ${charts.on ? 'btn-on' : ''}`} onClick={charts.toggle} aria-pressed={charts.on} aria-label={t('Charts')} title={t('Charts under the canvas: requests, latency and how busy each component is, over time')} data-testid="course-charts">
+        <button className={`btn btn-quiet shrink-0 ${charts.on ? 'btn-on' : ''}`} onClick={charts.toggle} aria-pressed={charts.on} aria-label={t('Charts')} title={t('Charts under the canvas: requests, latency and how busy each component is, over time')} data-testid="course-charts">
           <ChartLine size={16} />
           <span className="course-wide">{t('Charts')}</span>
         </button>
       )}
-      <LangMenu lang={lang} pick={onLang} testid="course-lang" labelClass="course-wide" />
-      <button className="btn shrink-0" onClick={onTheme} aria-label={t('Dark / light')} title={t('Dark / light')} data-testid="course-theme">
+      <LangMenu lang={lang} pick={onLang} testid="course-lang" className="btn btn-quiet shrink-0" labelClass="course-wide" />
+      <button className="btn btn-quiet shrink-0" onClick={onTheme} aria-label={t('Dark / light')} title={t('Dark / light')} data-testid="course-theme">
         {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
       </button>
-      <a className="btn shrink-0" href={REPO} target="_blank" rel="noopener noreferrer" aria-label="GitHub" title={t('View the source on GitHub')} data-testid="course-github">
+      <a className="btn btn-quiet shrink-0" href={REPO} target="_blank" rel="noopener noreferrer" aria-label="GitHub" title={t('View the source on GitHub')} data-testid="course-github">
         <GithubMark size={16} />
       </a>
       <a className="btn btn-primary course-wide shrink-0" href={APP}>
@@ -269,7 +260,7 @@ function GlossaryDialog({ onClose, onOpenLesson }: { onClose: () => void; onOpen
               {needle ? t('{n} of {all}', { n: shown.length, all: items.length }) : items.length}
             </span>
           )}
-          <button className="btn ml-auto shrink-0" onClick={close} aria-label={t('Close')}>
+          <button className="btn btn-quiet ml-auto shrink-0 px-1.5" onClick={close} aria-label={t('Close')}>
             <X size={16} />
           </button>
         </div>
@@ -1443,7 +1434,7 @@ function LessonView({ entry, lesson, progress, update, lang, theme, openLesson, 
 // ---------------------------------------------------------------------------------------------
 
 function Course() {
-  const [lang, setL] = useState<Lang>(initialLang);
+  const [lang, setL] = useState<Lang>(pageLang);
   const [theme, setTheme] = useState<Theme>(() => (document.documentElement.classList.contains('dark') ? 'dark' : 'light'));
   const [progress, setProgress] = useState<Progress>(loadProgress);
   // the charts under the simulator's canvas: the toggle saves its choice; a step that opens them
@@ -1479,10 +1470,11 @@ function Course() {
     const link = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
     if (link) link.href = SITE + lessonHref('/learn/', entry && lesson ? entry.id : null, '', COURSE_SLUG);
   }, [entry, lesson]);
-  const pickLanguage = (l: Lang) => {
-    save('loadsketch-lang', l);
-    setL(l);
-  };
+  const pickLanguage = (l: Lang) =>
+    whenLoaded(l, () => {
+      save('loadsketch-lang', l);
+      setL(l);
+    });
   const flipTheme = () => {
     const th: Theme = theme === 'dark' ? 'light' : 'dark';
     document.documentElement.classList.toggle('dark', th === 'dark');

@@ -76,10 +76,11 @@ export const CATEGORY_COLOR: Record<Category, string> = {
 export const CATEGORY_ORDER: Category[] = ['traffic', 'edge', 'compute', 'data', 'messaging', 'resilience'];
 
 export const pct = (x: number) => (x > 0 && x < 0.005 ? '<1%' : `${Math.round(x * 100)}%`);
-/** Runs longer than this show time in minutes. */
-/** Series colours for one line per component or instance. */
-export const PALETTE = ['#2563eb', '#ea580c', '#16a34a', '#c026d3', '#0891b2', '#ca8a04', '#dc2626', '#7c3aed', '#db2777', '#475569'];
+/** Series colours for one line per component or instance (tokens: index.css has a set per theme).
+ *  Green, orange and red are left out: on this app's charts and cards they mean a state. */
+export const PALETTE = Array.from({ length: 8 }, (_, i) => `var(--series-${i + 1})`);
 
+/** Runs longer than this show time in minutes. */
 export const LONG_RUN_S = 300;
 /** 125 s → "2:05". */
 export const fmtClock = (s: number) => {
@@ -107,4 +108,13 @@ export const SHORTCUT = {
   left: IS_MAC ? '⌘B' : 'Ctrl+B',
   right: IS_MAC ? '⌥⌘B' : 'Ctrl+Alt+B',
   bottom: IS_MAC ? '⌘J' : 'Ctrl+J',
+};
+/** The other shortcuts (App.tsx), as shown in tooltips and in "Find anything". */
+export const KEYS = {
+  find: IS_MAC ? '⌘K' : 'Ctrl+K',
+  run: IS_MAC ? '⌘↵' : 'Ctrl+Enter',
+  save: IS_MAC ? '⌘S' : 'Ctrl+S',
+  duplicate: IS_MAC ? '⌘D' : 'Ctrl+D',
+  undo: IS_MAC ? '⌘Z' : 'Ctrl+Z',
+  redo: IS_MAC ? '⇧⌘Z' : 'Ctrl+Shift+Z',
 };
