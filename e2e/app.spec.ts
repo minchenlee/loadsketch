@@ -1696,6 +1696,7 @@ test('practice: the dialog holds the keyboard; the problem in progress resumes; 
   page.on('pageerror', (e) => errors.push(e.message));
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto('/app/?example=three-tier&scenario=steady');
+  await expect(page.getByTestId('run')).toBeVisible();
   type S = { panels: { left: boolean }; doc: { name: string }; updateNode(id: string, p: { label: string }): void; loadExample(n: string): void; nodes: { id: string; data: { node: { label?: string } } }[] };
   const st = <T,>(fn: (s: S) => T) => page.evaluate(`(${fn.toString()})(window.__loadsketch.getState())`) as Promise<T>;
   // while the dialog is open the app behind takes no shortcuts

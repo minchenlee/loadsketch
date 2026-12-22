@@ -4,7 +4,7 @@
 // same steps, in the same order, and the same result as a search that runs one step at a time.
 import { noWork, type LimitReply } from './findLimit.ts';
 import { ratesAhead, replaySearch, type LimitStep } from '../engine/limit.ts';
-import { getLang, t } from '../i18n/index.ts';
+import { t } from '../i18n/index.ts';
 import type { Design, Scenario } from '../schema/design.ts';
 import type { LimitRequest, LimitStepReply } from '../worker/limit.worker.ts';
 
@@ -76,7 +76,7 @@ export function startLimitSearch(design: Design, scenario: Scenario, onReply: (r
       const idle = [...workers].find(([, r]) => r === null)?.[0] ?? (workers.size < size ? open() : null);
       if (!idle) break;
       workers.set(idle, rps);
-      idle.postMessage({ lang: getLang(), design, scenario, rps } satisfies LimitRequest);
+      idle.postMessage({ design, scenario, rps } satisfies LimitRequest);
     }
   };
   goOn();

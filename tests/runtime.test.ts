@@ -27,7 +27,7 @@ describe('run numbers', () => {
   it('messages from a stopped or older run are dropped', () => {
     const got: string[] = [];
     connect((m) => m.type === 'error' && got.push(m.message));
-    const start = { type: 'start', design: {}, scenario: {}, speed: 1, lang: 'en' } as never;
+    const start = { type: 'start', design: {}, scenario: {}, speed: 1 } as never;
     send(start);
     const w = FakeWorker.last;
     const first = w.sent[0].run!;
@@ -43,7 +43,7 @@ describe('run numbers', () => {
   });
 
   it('stop and restart clear live.finishing and drop late finishing frames from the stopped run', () => {
-    const start = { type: 'start', design: {}, scenario: {}, speed: 1, lang: 'en' } as never;
+    const start = { type: 'start', design: {}, scenario: {}, speed: 1 } as never;
     send(start);
     const w = FakeWorker.last;
     const first = w.sent.at(-1)!.run!;
@@ -60,7 +60,7 @@ describe('run numbers', () => {
   });
 
   it('in-flight normal playback frame after finish does not clear live.finishing, and worker error clears finishing + running', () => {
-    const start = { type: 'start', design: {}, scenario: {}, speed: 1, lang: 'en' } as never;
+    const start = { type: 'start', design: {}, scenario: {}, speed: 1 } as never;
     send(start);
     const w = FakeWorker.last;
     const id = w.sent.at(-1)!.run!;

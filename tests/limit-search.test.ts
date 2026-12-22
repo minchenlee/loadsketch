@@ -119,7 +119,7 @@ describe('the real worker', () => {
     await import('../src/worker/limit.worker.ts');
     const steps: { step: LimitStep; k: number; util: Record<string, number> }[] = [];
     const whole = searchCanvas(small, sc, (step, k, util) => steps.push({ step, k, util }));
-    for (const x of steps) self.onmessage!({ data: { lang: 'en', design: small, scenario: sc, rps: x.step.rps } });
+    for (const x of steps) self.onmessage!({ data: { design: small, scenario: sc, rps: x.step.rps } });
     expect(post.mock.calls.map(([r]) => r)).toEqual(steps.map((x) => ({ ...x, worked: true })));
     const known = new Map(steps.map((x) => [x.step.rps, x.step]));
     expect(replaySearch(known).result).toEqual((whole as { result: unknown }).result);

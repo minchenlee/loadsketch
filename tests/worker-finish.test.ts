@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { Simulation } from '../src/engine/index.ts';
+import { sayResult } from '../src/i18n/say.ts';
 import type { Design, Scenario } from '../src/schema/design.ts';
 import type { FromWorker, ToWorker } from '../src/worker/protocol.ts';
 
@@ -106,7 +107,7 @@ describe('sim.worker.ts finish / stop / restart protocol', () => {
       const dispatch = (data: ToWorker) => fakeSelf.onmessage!({ data } as MessageEvent<ToWorker>);
 
       // Run 1: 30-minute scenario -> start -> finish -> stop mid-finish
-      dispatch({ type: 'start', design: loadDesign('autoscale'), scenario: loadScenario('flash-crowd'), speed: 1, lang: 'en', run: 1 });
+      dispatch({ type: 'start', design: loadDesign('autoscale'), scenario: loadScenario('flash-crowd'), speed: 1, run: 1 });
       dispatch({ type: 'finish' });
 
       // Wait for at least one finishing progress frame
@@ -124,7 +125,7 @@ describe('sim.worker.ts finish / stop / restart protocol', () => {
       // Run 2: immediately start a new run and finish it -> must match one-shot Simulation.runToEnd()
       const d2 = loadDesign('three-tier');
       const s2 = loadScenario('spike');
-      dispatch({ type: 'start', design: d2, scenario: s2, speed: 1, lang: 'en', run: 2 });
+      dispatch({ type: 'start', design: d2, scenario: s2, speed: 1, run: 2 });
       dispatch({ type: 'finish' });
 
       const deadline = Date.now() + 10_000;
@@ -134,7 +135,7 @@ describe('sim.worker.ts finish / stop / restart protocol', () => {
       const resMsg = messages.find((m) => m.run === 2 && m.type === 'result');
       expect(resMsg).toBeDefined();
       const ref = new Simulation(d2, s2, { tracesPerSec: 150, maxTraces: 100000 }).runToEnd();
-      expect((resMsg as Extract<FromWorker, { type: 'result' }>).result).toEqual(ref);
+      expect(sayResult((resMsg as Extract<FromWorker, { type: 'result' }>).result)).toEqual(ref);
 
       // Ensure run 1 still received nothing while run 2 ran
       expect(messages.filter((m) => m.run === 1).length).toBe(countAtStop);
@@ -152,7 +153,7 @@ describe('sim.worker.ts finish / stop / restart protocol', () => {
         warmupS: 0,
         traffic: { rps: 2500, readRatio: 0.9, clientTimeoutMs: 600_000 },
       };
-      dispatch({ type: 'start', design: longDrainDesign, scenario: longDrainScenario, speed: 1, lang: 'en', run: 3 });
+      dispatch({ type: 'start', design: longDrainDesign, scenario: longDrainScenario, speed: 1, run: 3 });
       dispatch({ type: 'finish' });
 
       // Wait until the worker enters the post-traffic drain phase (finishing: true && tView === durationMs)
@@ -196,7 +197,7 @@ describe('sim.worker.ts finish / stop / restart protocol', () => {
       const atEnd = ref.liveState();
       const result = ref.runToEnd();
       for (const [run, waitMs] of [[1, 30], [2, 400], [3, 4000]]) {
-        dispatch({ type: 'start', design, scenario, speed: 1, lang: 'en', run });
+        dispatch({ type: 'start', design, scenario, speed: 1, run });
         await new Promise((r) => setTimeout(r, waitMs));
         dispatch({ type: 'pause', paused: true });
         const mine = () => messages.filter((m) => m.run === run);
@@ -206,10 +207,10 @@ describe('sim.worker.ts finish / stop / restart protocol', () => {
         if (run === 3) expect(mine().at(-1)!.type).toBe('result');
         const deadline = Date.now() + 20_000;
         while (mine().at(-1)!.type !== 'result' && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
-        expect((mine().at(-1) as Extract<FromWorker, { type: 'result' }>).result).toEqual(result);
+        expect(sayResult((mine().at(-1) as Extract<FromWorker, { type: 'result' }>).result)).toEqual(result);
         const frames = mine().filter((m) => m.type === 'frame');
         expect(frames.flatMap((m) => m.windows)).toEqual(ref.allWindows());
-        expect(frames.flatMap((m) => m.timeline)).toEqual(ref.drainTimeline(0));
+        expect(frames.flatMap((m) => m.timeline)).toEqual(ref.rawTimeline(0));
         expect(frames.flatMap((m) => m.snaps).at(-1)).toEqual({ t: ref.durationMs, live: atEnd });
       }
     } finally {
