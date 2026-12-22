@@ -1,6 +1,5 @@
 // Traditional Chinese locale definition.
 import type { LocaleDefinition } from '../locale.ts';
-import { ZH } from '../zh-TW.ts';
 
 export const zhTW: LocaleDefinition = {
   code: 'zh-TW',
@@ -8,7 +7,7 @@ export const zhTW: LocaleDefinition = {
   intlLocale: 'zh-TW',
   htmlLang: 'zh-Hant',
   wordSeparator: '',
-  messages: ZH,
+  messages: () => import('../zh-TW.ts').then((m) => m.ZH),
 };
 
 export default zhTW;

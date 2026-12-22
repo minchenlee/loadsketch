@@ -21,10 +21,12 @@ import {
 } from '../schema/design.ts';
 import { freshId, toDesign, toFlow, type SdEdge, type SdNode } from './convert.ts';
 import { connect, live, resetLive, send } from './runtime.ts';
-import { getLang, getLocaleInfo, pickLang, setLang, t, tx, type Lang } from '../i18n/index.ts';
+import { LANGS, getLang, getLocaleInfo, langLoaded, loadAllLangs, setLang, t, tx, type Lang } from '../i18n/index.ts';
+import { pageLang } from '../i18n/boot.ts';
+import { whenLoaded } from '../i18n/page.ts';
 import { localizeDesign } from '../i18n/content.ts';
 import { DEFAULT_SLO, type Slo } from '../learn/sla.ts';
-import { GUESS_LOG_KEY, addEntries, entriesForRun, logFile, parseLog, type GuessEntry } from '../learn/guessLog.ts';
+import { GUESS_LOG_KEY, addEntries, entriesForRun, logFile, parseLog, withTexts, type GuessEntry } from '../learn/guessLog.ts';
 import { LESSONS } from '../learn/lessons.ts';
 import { COURSE_BY_ID } from '../learn/course.ts';
 import type { Finding } from '../import/terraform/index.ts';
@@ -47,24 +49,13 @@ function storage(): Storage | undefined {
 /** The app inside an iframe of the intro page (?embed=1). */
 export const EMBEDDED = new URLSearchParams(location.search).has('embed');
 
-/** ?lang= first, then the saved choice, then the browser language. Set before any text is made. */
-function initialLang(): Lang {
-  const q = new URLSearchParams(location.search).get('lang');
-  if (q) return pickLang(q);
-  try {
-    const saved = localStorage.getItem('loadsketch-lang');
-    if (saved) return pickLang(saved);
-  } catch {
-    /* private mode */
-  }
-  return pickLang(navigator.language);
-}
 function applyLang(l: Lang) {
   setLang(l);
   document.documentElement.lang = getLocaleInfo(l).htmlLang;
   document.title = t('loadsketch: system design simulator');
 }
-applyLang(initialLang());
+// before any text is made; its catalog is here already (src/i18n/boot.ts)
+applyLang(pageLang);
 
 // Examples ship with the app.
 const designFiles = import.meta.glob<Design>('../../examples/designs/*.json', { eager: true, import: 'default' });
@@ -592,7 +583,7 @@ export const useApp = create<AppState>((set, get) => {
     }
     set({ theme: th });
   },
-  setLang: (l) => {
+  setLang: (l) => whenLoaded(l, () => {
     if (l === get().lang) {
       // the language a ?lang= link opened, chosen in the menu: keep it for the next visit too
       try {
@@ -640,7 +631,7 @@ export const useApp = create<AppState>((set, get) => {
     }
     doc = { ...doc, name: swap(doc.name, untitledBefore, t(UNTITLED)) };
     set({ lang: l, doc, nodes, status: 'idle', finishing: false, result: null, windows: [], timeline: [], tView: 0, error: null, ...withIssues(doc, nodes, get().edges) });
-  },
+  }, () => set({ error: t('Cannot load the language. Check the connection, reload the page and try again.') })),
   togglePanel: (p) => {
     const panels = { ...get().panels, [p]: !get().panels[p] };
     try {
@@ -805,17 +796,31 @@ window.addEventListener('storage', (e) => {
   }
 });
 
+/** Adds the entries `make()` gives to the guess log. Its texts in a language not loaded yet are put in when that one is here. */
+function addToGuessLog(make: () => GuessEntry[]): void {
+  const keep = (log: GuessEntry[]) => {
+    saveGuessLog(log);
+    useApp.setState({ guessLog: log });
+  };
+  keep(addEntries(useApp.getState().guessLog, make()));
+  if (LANGS.every(langLoaded)) return;
+  loadAllLangs().then(
+    () => keep(withTexts(useApp.getState().guessLog, make())),
+    () => undefined, // offline: the entry keeps the text of the run's language
+  );
+}
+
 /** After the first run that follows the guesses of a lesson, add them to the guess log. */
 function logGuesses(): void {
   const s = useApp.getState();
   if (s.courseLesson !== null) return logCourseGuesses();
   const lesson = s.example ? LESSONS[s.example] : undefined;
   if (!lesson || s.guessesLogged || !s.ran || !s.result || !Object.keys(s.guesses).length) return;
-  const add = entriesForRun(lesson, s.guesses, { design: s.ran.design, scenario: s.ran.scenario, result: s.result, windows: s.windows }, new Date());
-  if (!add.length) return;
-  const log = addEntries(s.guessLog, add);
-  saveGuessLog(log);
-  useApp.setState({ guessLog: log, guessesLogged: true });
+  const run = { design: s.ran.design, scenario: s.ran.scenario, result: s.result, windows: s.windows };
+  const at = new Date();
+  if (!lesson.questions.some((q) => s.guesses[q.id] !== undefined)) return;
+  addToGuessLog(() => entriesForRun(lesson, s.guesses, run, at));
+  useApp.setState({ guessesLogged: true });
 }
 
 /** The course page's frame: each guess once, under its course lesson (LESSONS is the side panel's only). */
@@ -826,10 +831,10 @@ function logCourseGuesses(): void {
   const lesson = own ? COURSE_BY_ID[s.courseLesson!] : s.example ? LESSONS[s.example] : undefined;
   const open = Object.fromEntries(Object.entries(s.guesses).filter(([q]) => !s.loggedGuesses.includes(q)));
   if (!lesson || !s.ran || !s.result || !Object.keys(open).length) return;
-  const add = entriesForRun(lesson, open, { design: s.ran.design, scenario: s.ran.scenario, result: s.result, windows: s.windows }, new Date(), own ? s.courseLesson! : undefined);
-  const log = addEntries(s.guessLog, add);
-  saveGuessLog(log);
-  useApp.setState({ guessLog: log, loggedGuesses: [...s.loggedGuesses, ...Object.keys(open)] });
+  const run = { design: s.ran.design, scenario: s.ran.scenario, result: s.result, windows: s.windows };
+  const at = new Date();
+  addToGuessLog(() => entriesForRun(lesson, open, run, at, own ? s.courseLesson! : undefined));
+  useApp.setState({ loggedGuesses: [...s.loggedGuesses, ...Object.keys(open)] });
 }
 
 // Worker → store. Charts and lists refresh at most ~4 times a second.
