@@ -1,7 +1,6 @@
 // The intro site (the page at /). The simulator is at /app/; the live panels on this page are that
 // same simulator in an iframe with ?embed=1 (src/app/App.tsx), not pictures of it. The feature
 // carousel shows screenshots of it (src/site/media/, made by scripts/site-shots.ts).
-import '../i18n/boot.ts';
 import { StrictMode, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { createRoot } from 'react-dom/client';
@@ -13,7 +12,8 @@ import './site.css';
 import logoBlack from '../app/assets/logo-black.svg';
 import logoWhite from '../app/assets/logo-white.svg';
 import { getLocaleInfo, setLang, t, tx, type Lang } from '../i18n/index.ts';
-import { initialLang, whenLoaded } from '../i18n/page.ts';
+import { pageLang } from '../i18n/boot.ts';
+import { whenLoaded } from '../i18n/page.ts';
 import { REPO } from '../repo.ts';
 
 const APP = './app/';
@@ -443,7 +443,7 @@ Bottleneck: API server (3 instances all busy) is saturated around
 second 22 (busy 100% at that second, 1,497 queued).`;
 
 function Site() {
-  const [lang, setL] = useState<Lang>(initialLang);
+  const [lang, setL] = useState<Lang>(pageLang);
   const [theme, setTheme] = useState<Theme>(() => (document.documentElement.classList.contains('dark') ? 'dark' : 'light'));
   setLang(lang);
   useEffect(() => {

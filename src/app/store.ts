@@ -22,7 +22,8 @@ import {
 import { freshId, toDesign, toFlow, type SdEdge, type SdNode } from './convert.ts';
 import { connect, live, resetLive, send } from './runtime.ts';
 import { LANGS, getLang, getLocaleInfo, langLoaded, loadAllLangs, setLang, t, tx, type Lang } from '../i18n/index.ts';
-import { initialLang, whenLoaded } from '../i18n/page.ts';
+import { pageLang } from '../i18n/boot.ts';
+import { whenLoaded } from '../i18n/page.ts';
 import { localizeDesign } from '../i18n/content.ts';
 import { DEFAULT_SLO, type Slo } from '../learn/sla.ts';
 import { GUESS_LOG_KEY, addEntries, entriesForRun, logFile, parseLog, withTexts, type GuessEntry } from '../learn/guessLog.ts';
@@ -54,7 +55,7 @@ function applyLang(l: Lang) {
   document.title = t('loadsketch: system design simulator');
 }
 // before any text is made; its catalog is here already (src/i18n/boot.ts)
-applyLang(initialLang());
+applyLang(pageLang);
 
 // Examples ship with the app.
 const designFiles = import.meta.glob<Design>('../../examples/designs/*.json', { eager: true, import: 'default' });

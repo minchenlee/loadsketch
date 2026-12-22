@@ -58,13 +58,24 @@ test('when the Chinese catalog cannot be fetched, the simulator keeps its langua
   await expect(page.getByText('Cannot load the language.')).toBeVisible();
   await expect(page.locator('html')).toHaveAttribute('lang', 'en');
   await expect(page.getByTestId('run')).toContainText('Run');
-  // a page that opens in Chinese still works, in English
+  // a page that opens in Chinese still works, in English, and can change to Chinese later
   await page.goto('/app/?example=three-tier&lang=zh-TW');
   await expect(page.getByTestId('run')).toContainText('Run');
+  await expect(page.locator('html')).toHaveAttribute('lang', 'en');
   await page.unroute(CATALOG);
-  await page.goto('/app/?example=three-tier&lang=en');
   await choose();
   await expect(page.getByTestId('run')).toContainText('執行');
+  await expect(page.locator('[data-node]').first()).toContainText(/[一-鿿]/);
+});
+
+test('a page that opens in Chinese has everything made at load in Chinese, the title too', async ({ page }) => {
+  await page.route(CATALOG, async (r) => {
+    await new Promise((done) => setTimeout(done, 800)); // a slow catalog
+    await r.continue();
+  });
+  await page.goto('/app/?example=three-tier&lang=zh-TW');
+  await expect(page.getByTestId('run')).toContainText('執行');
+  await expect(page).toHaveTitle(/[一-鿿]/);
 });
 
 test('a guess made in English is in the log in Chinese too', async ({ page }) => {
