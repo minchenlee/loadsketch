@@ -138,12 +138,12 @@ function useFlight(nodes: SdNode[]): Map<string, XY> | null {
 }
 
 /**
- * Re-centres the canvas when the limit panel opens or closes so every card stays visible beside it.
+ * Re-centres the canvas when the limit or find-a-fix panel opens or closes so every card stays visible beside it.
  * Tracks the pane as it slides (or resizes at once under reduced motion), then lets the user pan
  * and zoom freely again.
  */
 function useRefitOnLimit() {
-  const limitOpen = useApp((s) => s.limitOpen);
+  const limitOpen = useApp((s) => s.limitOpen || s.fixOpen);
   const { setViewport } = useReactFlow();
   const store = useStoreApi();
   const prev = useRef(limitOpen);

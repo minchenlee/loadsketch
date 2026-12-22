@@ -34,7 +34,7 @@ jobs:
           - name: timing
             files: tests/timescale.test.ts tests/import/limit.test.ts
           - name: examples
-            files: tests/learn.test.ts tests/constraints.test.ts tests/components.test.ts tests/oncall.test.ts tests/queueing.test.ts
+            files: tests/learn.test.ts tests/constraints.test.ts tests/components.test.ts tests/oncall.test.ts tests/queueing.test.ts tests/find-fix-runs.test.ts
     steps:
       - uses: actions/checkout@v4
 

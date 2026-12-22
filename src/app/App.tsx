@@ -9,6 +9,7 @@ import { Metrics } from './components/Metrics.tsx';
 import { Palette } from './components/Palette.tsx';
 import { RunBar } from './components/RunBar.tsx';
 import { FindLimitPanel } from './components/FindLimit.tsx';
+import { FindFixPanel } from './components/FindFix.tsx';
 import { Slide } from './components/Slide.tsx';
 import { TopBar } from './components/TopBar.tsx';
 import { SCENARIOS, SPEEDS, useApp } from './store.ts';
@@ -164,6 +165,7 @@ function Shell() {
   const phone = usePhone() && (!EMBED || EMBED.phone);
   const drawer = useApp(sheetOf);
   const limitOpen = useApp((s) => s.limitOpen);
+  const fixOpen = useApp((s) => s.fixOpen);
   // a phone: the canvas alone, with the panels in drawers that come up from the bottom
   if (phone)
     return (
@@ -208,8 +210,11 @@ function Shell() {
           <Slide open={limitOpen} axis="x">
             <FindLimitPanel />
           </Slide>
-          {/* the find-limit panel takes the right panel's place while it is open, so the canvas keeps its width (the saved panel choice does not change) */}
-          <Slide open={panels.right && !limitOpen} axis="x">
+          <Slide open={fixOpen} axis="x">
+            <FindFixPanel />
+          </Slide>
+          {/* the find-limit or find-a-fix panel takes the right panel's place while it is open, so the canvas keeps its width (the saved panel choice does not change) */}
+          <Slide open={panels.right && !limitOpen && !fixOpen} axis="x">
             <Inspector />
           </Slide>
         </div>
