@@ -4,12 +4,34 @@ import { KINDS, resolveParams } from '../../schema/kinds.ts';
 import { live } from '../runtime.ts';
 import { EVENT_SPEC, eventMarks } from '../scenarioEdit.ts';
 import { useApp } from '../store.ts';
+import { toDesign } from '../convert.ts';
+import type { Design, Scenario } from '../../schema/design.ts';
 import { useCauseHidden } from './OnCall.tsx';
 import { PALETTE, fmtMs, fmtN, pct } from '../ui.ts';
 import { Chart, Spark, type SeriesSpec } from './Chart.tsx';
 import { SlaSummary } from './Sla.tsx';
 import { t } from '../../i18n/index.ts';
 
+
+/** What decides a run: the design without places and names, and the scenario. */
+const whatRuns = (d: Design, s: Scenario) => JSON.stringify([d.nodes.map(({ pos: _p, label: _l, source: _s, ...n }) => n), d.edges.map(({ source: _s, ...e }) => e), d.apis, { ...s, name: undefined }]);
+
+/** The figures on screen are of the design before the last edits: say so. */
+function StaleNote() {
+  const stale = useApp((s) => s.status === 'done' && s.ran !== null && (s.dirty || s.scenario !== s.ran.scenario));
+  const ran = useApp((s) => s.ran);
+  const nodes = useApp((s) => s.nodes);
+  const edges = useApp((s) => s.edges);
+  const doc = useApp((s) => s.doc);
+  const scenario = useApp((s) => s.scenario);
+  const changed = useMemo(() => stale && !!ran && whatRuns(toDesign(doc, nodes, edges), scenario) !== whatRuns(ran.design, ran.scenario), [stale, ran, doc, nodes, edges, scenario]);
+  if (!changed) return null;
+  return (
+    <div className="mb-2 shrink-0 text-[13px] leading-snug" style={{ color: 'var(--warn-ink)' }} role="status" data-testid="stale">
+      {t('These results are from before your last change.')}
+    </div>
+  );
+}
 
 export function Metrics() {
   const windows = useApp((s) => s.windows);
@@ -75,6 +97,7 @@ export function Metrics() {
           </div>
         ) : (
           <>
+            <StaleNote />
             <div className="grid grid-cols-3 gap-2" data-testid="kpis">
               <Kpi k={t('Success/s')} v={last ? fmtN(last.ok / last.dt) : '–'} spark={recent.map((w) => w.ok / w.dt)} />
               <Kpi k={t('Failures/s')} v={last ? fmtN(lastFail / last.dt) : '–'} bad={lastFail > 0} spark={recent.map((w) => FAIL_REASONS.reduce((a, k) => a + w.fail[k], 0) / w.dt)} color="var(--bad)" />

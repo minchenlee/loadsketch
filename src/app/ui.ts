@@ -108,3 +108,12 @@ export const SHORTCUT = {
   right: IS_MAC ? '⌥⌘B' : 'Ctrl+Alt+B',
   bottom: IS_MAC ? '⌘J' : 'Ctrl+J',
 };
+/** The other shortcuts (App.tsx), as shown in tooltips and in "Find anything". */
+export const KEYS = {
+  find: IS_MAC ? '⌘K' : 'Ctrl+K',
+  run: IS_MAC ? '⌘↵' : 'Ctrl+Enter',
+  save: IS_MAC ? '⌘S' : 'Ctrl+S',
+  duplicate: IS_MAC ? '⌘D' : 'Ctrl+D',
+  undo: IS_MAC ? '⌘Z' : 'Ctrl+Z',
+  redo: IS_MAC ? '⇧⌘Z' : 'Ctrl+Shift+Z',
+};

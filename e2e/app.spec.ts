@@ -682,7 +682,7 @@ test('undo review fixes', async ({ page }) => {
   expect((await st()).dirty).toBe(true);
   await page.evaluate(() => (window as unknown as { __loadsketch: { getState(): St } }).__loadsketch.getState().undo());
   expect((await st()).dirty).toBe(false);
-  await expect(page.getByText('未儲存')).toHaveCount(0);
+  await expect(page.getByTestId('kept')).toHaveCount(0);
   // a language change drops the history (it holds text in the old language)
   await page.evaluate(() => (window as unknown as { __loadsketch: { getState(): St } }).__loadsketch.getState().updateNode('api', { params: { instances: 8 } }));
   expect((await st()).past).toBe(1);
@@ -707,7 +707,7 @@ test('undo after a save: only the saved canvas is clean', async ({ page }) => {
   expect(await dirty()).toBe(false);
   await act('undo');
   expect(await dirty()).toBe(true);
-  await expect(page.getByText('未儲存')).toBeVisible();
+  await expect(page.getByTestId('kept')).toHaveText('已保留在瀏覽器');
   await act('redo');
   expect(await dirty()).toBe(false);
   // an edit of the same field right after the save is its own step: undo comes back to the saved canvas

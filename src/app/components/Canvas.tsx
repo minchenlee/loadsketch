@@ -3,7 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { CircleX, TrendingUp, TriangleAlert, X } from 'lucide-react';
 import { Background, BackgroundVariant, Controls, MarkerType, Panel, ReactFlow, getViewportForBounds, useReactFlow, useStoreApi, useUpdateNodeInternals, type Viewport } from '@xyflow/react';
 import { usePresets } from '../presets.ts';
-import { useApp } from '../store.ts';
+import { EMBEDDED, useApp } from '../store.ts';
 import type { SdNode } from '../convert.ts';
 import { reducedMotion, springAt, useTilt } from '../motion.ts';
 import { ComponentNode, NODE_W } from './ComponentNode.tsx';
@@ -13,6 +13,10 @@ import { t } from '../../i18n/index.ts';
 import { KINDS } from '../../schema/kinds.ts';
 import { limitBanner } from '../findLimit.ts';
 import { inView } from '../inView.ts';
+import { openFind } from '../actions.ts';
+import { dismiss, useNotice } from '../notice.ts';
+import { EmptyCanvas } from './EmptyCanvas.tsx';
+import { ErrorCard, NoticeCard } from './Notice.tsx';
 
 const nodeTypes = { component: ComponentNode };
 const edgeTypes = { flow: FlowEdge };
@@ -37,7 +41,7 @@ const PHONE_ZOOM = 0.65;
 /** How much of the canvas's bottom a phone covers: the run card, and under it an open drawer. */
 const phoneCovered = () => (sheetOf(useApp.getState()) ? Math.min(innerHeight * 0.56, 520) + 66 : 112);
 
-function firstView(nodes: SdNode[], w: number, h: number): Viewport {
+export function firstView(nodes: SdNode[], w: number, h: number): Viewport {
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (const n of nodes) {
     x0 = Math.min(x0, n.position.x);
@@ -368,6 +372,12 @@ export function Canvas() {
       onNodesChange={onNodesChange}
       onEdgesChange={onEdgesChange}
       onConnect={onConnect}
+      // a line let go over nothing: pick the component it goes to (the embedded canvas adds no components)
+      onConnectEnd={(e, c) => {
+        if (EMBEDDED || c.isValid || c.toNode || !c.fromNode || !c.fromHandle || !(e.target as Element | null)?.closest?.('.react-flow__pane')) return;
+        const p = 'changedTouches' in e ? e.changedTouches[0] : e;
+        openFind({ node: c.fromNode.id, dir: c.fromHandle.type === 'source' ? 'out' : 'in', at: screenToFlowPosition({ x: p.clientX, y: p.clientY }) });
+      }}
       onPaneClick={() => select(null)}
       // a click on a component or a call opens its settings: the drawer on a phone, the closed
       // right panel elsewhere (M13)
@@ -402,7 +412,8 @@ export function Canvas() {
       {CONTROLS && <Controls showInteractive={false} position="bottom-left" />}
       <EdgeFlow />
       <Checks />
-      <ThroughHint />
+      <Messages />
+      <EmptyCanvas />
       <LimitNote />
     </ReactFlow>
   );
@@ -425,6 +436,23 @@ function EdgeFlow() {
 /** How long the hint on a cache just connected to a store stays. */
 const THROUGH_HINT_MS = 12_000;
 
+/** What the canvas has to say, in one stack: an error, what just happened, the read-through hint. */
+function Messages() {
+  const some = useApp((s) => !!s.error || !!s.throughHint);
+  const notice = useNotice((s) => !!s.notice);
+  // on a phone the run card and the drawers take the bottom: they go on top, under the
+  // design-check button, where an open drawer does not reach them
+  const phone = usePhone();
+  if (!some && !notice) return null;
+  return (
+    <Panel position={phone ? 'top-center' : 'bottom-center'} className={`flex w-[min(440px,calc(100%-24px))] flex-col gap-2 ${phone ? '!mt-14' : '!mb-3'}`}>
+      <ErrorCard />
+      <NoticeCard />
+      <ThroughHint />
+    </Panel>
+  );
+}
+
 /**
  * A cache just connected straight to a store: once, at the bottom of the canvas (where the panels do
  * not cover it; on a phone, at the top), what that line does. The line keeps its "read-through" label.
@@ -441,12 +469,8 @@ function ThroughHint() {
     const h = setTimeout(() => useApp.getState().throughHint === id && useApp.setState({ throughHint: null }), THROUGH_HINT_MS);
     return () => clearTimeout(h);
   }, [id]);
-  // on a phone the run card and the drawers take the bottom: the hint goes on top, under the
-  // design-check button, where an open drawer does not reach it
-  const phone = usePhone();
   if (!id || !names) return null;
   return (
-    <Panel position={phone ? 'top-center' : 'bottom-center'} className={`w-[min(440px,calc(100%-24px))] ${phone ? '!mt-14' : '!mb-3'}`}>
       <div className="card sd-over flex gap-2 p-2.5 text-[13px] leading-snug" role="status" data-testid="edge-through-hint">
         <div className="min-w-0 flex-1">
           <div className="mb-0.5 font-medium">{names}</div>
@@ -456,7 +480,6 @@ function ThroughHint() {
           <X size={14} />
         </button>
       </div>
-    </Panel>
   );
 }
 
@@ -505,9 +528,12 @@ function Checks() {
         className="btn sd-over text-[14px]"
         style={{ color: errors ? 'var(--bad-ink)' : 'var(--warn-ink)' }}
         onClick={() => {
-          // the list takes the top of the canvas, where the one-time read-through hint sits on a phone:
-          // the hint goes (the line keeps its label)
-          if (!open) useApp.setState({ throughHint: null });
+          // the list takes the top of the canvas, where the messages sit on a phone: they go (a
+          // read-through line keeps its label)
+          if (!open) {
+            useApp.setState({ throughHint: null, error: null });
+            dismiss();
+          }
           setOpen(!open);
         }}
         aria-expanded={open}

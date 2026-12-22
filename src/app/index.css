@@ -917,13 +917,12 @@ kbd {
 }
 /* above an open drawer: the play controls only; the scenario is in the drawer's own tab */
 .sd-runcard[data-up] .sd-run-break,
-.sd-runcard[data-up] .sd-run-break ~ *:not(.sd-run-error) { display: none !important; }
+.sd-runcard[data-up] .sd-run-break ~ * { display: none !important; }
 /* the zoom buttons stay clear of the card */
 .sd-phone .react-flow__controls { margin-bottom: 118px; }
 .sd-phone .react-flow__attribution { display: none; }
 .sd-phone .sd-run-break { display: block; flex-basis: 100%; height: 0; }
 .sd-phone .sd-run-scenario { flex: 1; width: auto; }
-.sd-phone .sd-run-error { flex-basis: 100%; margin: 0; white-space: normal; }
 /* Find limit goes at the end of the first row: the second is the scenario's, which needs the width to be read */
 .sd-phone .sd-run-break, .sd-phone .sd-run-break ~ * { order: 1; }
 .sd-phone .sd-run-break ~ .sd-run-limit { order: 0; margin-left: auto; }

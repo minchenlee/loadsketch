@@ -7,7 +7,7 @@ import { apiTraffic, checkScenario, type Design, type Scenario } from '../../sch
 import { toDesign } from '../convert.ts';
 import { NumberField, Select, type Option } from './Select.tsx';
 import { t, tx } from '../../i18n/index.ts';
-import { LONG_RUN_S, fmtClock } from '../ui.ts';
+import { KEYS, LONG_RUN_S, fmtClock } from '../ui.ts';
 import { useCauseHidden } from './OnCall.tsx';
 import { presetOf } from '../presetName.ts';
 
@@ -102,7 +102,6 @@ export function RunBar() {
   const setSpeed = useApp((s) => s.setSpeed);
   const finish = useApp((s) => s.finish);
   const stop = useApp((s) => s.stop);
-  const error = useApp((s) => s.error);
   const active = status === 'running' || status === 'paused';
 
   const patch = (p: Partial<Scenario['traffic']>, top: Partial<Scenario> = {}) =>
@@ -127,7 +126,7 @@ export function RunBar() {
   return (
     <div className="sd-runbar panel flex h-11 shrink-0 items-center gap-2 overflow-hidden border-t px-3 whitespace-nowrap" role="toolbar" aria-label={t('Run')}>
       {!active ? (
-        <button className="btn btn-primary shrink-0" onClick={run} data-testid="run">
+        <button className="btn btn-primary shrink-0" onClick={run} title={t('Run ({key})', { key: KEYS.run })} data-testid="run">
           {status === 'done' ? <RotateCcw size={14} /> : <Play size={14} />}
           {status === 'done' ? t('Run again') : t('Run')}
         </button>
@@ -142,7 +141,7 @@ export function RunBar() {
             onClick={finish}
             disabled={finishing}
             aria-busy={finishing || undefined}
-            title={finishing ? t('Computing to the end…') : t('Skip the animation and compute to the end')}
+            title={finishing ? t('Computing to the end…') : `${t('Skip the animation and compute to the end')} (${KEYS.run})`}
             aria-label={finishing ? t('Skipping to end…') : t('Skip to end')}
             data-testid="skip-to-end"
           >
@@ -238,11 +237,6 @@ export function RunBar() {
       >
         <TrendingUp size={14} /> <span className="sd-desk">{t('Find limit')}</span>
       </button>
-      {error && (
-        <span className="sd-run-error ml-auto min-w-0 truncate text-[14px]" style={{ color: 'var(--bad-ink)' }} title={error}>
-          {error}
-        </span>
-      )}
     </div>
   );
 }
