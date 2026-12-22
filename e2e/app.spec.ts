@@ -1489,6 +1489,18 @@ test('share link: the design and the scenario open from the URL alone', async ({
   expect(errors).toEqual([]);
 });
 
+test('a 1440 px window shows the three charts whole: no time axis cut off by a long title, none past the edge', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/app/?example=three-tier&lang=en');
+  const row = (await page.getByTestId('charts').boundingBox())!;
+  for (const id of ['chart-traffic', 'chart-latency', 'chart-util']) {
+    const card = (await page.getByTestId(id).boundingBox())!;
+    const plot = (await page.getByTestId(id).locator('.u-wrap').boundingBox())!;
+    expect(plot.y + plot.height, `${id}: the time axis is inside the card`).toBeLessThanOrEqual(card.y + card.height);
+    expect(card.x + card.width, `${id}: inside the row`).toBeLessThanOrEqual(row.x + row.width + 1);
+  }
+});
+
 test('metrics charts keep their width and scroll sideways; the right panel can be resized', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));

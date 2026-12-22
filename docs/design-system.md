@@ -23,8 +23,11 @@ Token 定義在 `src/app/index.css` 的 `:root` 和 `:root.dark`。顏色值跟�
 | `--line`、`--line-strong` | 分隔線、邊框 |
 | `--ink`、`--ink-2`、`--ink-3` | 文字：主要、次要、輔助 |
 | `--accent` | 選取、主要按鈕、focus |
+| `--accent-ink` | 用主色寫的文字和 icon（深色主題的 `--accent` 太暗，當文字看不清楚） |
 | `--ok`、`--warn`、`--bad` | 狀態。只用在狀態 |
 | `--cat-traffic` … `--cat-messaging` | 元件類別色。只用在元件的 icon、卡片和連接點 |
+| `--series-1` … `--series-8` | 圖表上一個元件或一台一條線（`src/app/ui.ts` 的 `PALETTE`）。不含綠、橘、紅，因為那是狀態。順序固定：相鄰的顏色對色盲也分得開，兩個主題各自驗證過；第 9 條起重複顏色、改虛線 |
+| `--p50`、`--p95`、`--p99` | 延遲百分位。同一個量的三個深度，用同一個色相，越靠尾端越重 |
 | `--edge` | 連線和箭頭 |
 | `--glass-bg` | 玻璃的底色（半透明的 `--panel`） |
 | `--glass-blur` | 玻璃的模糊（`backdrop-filter` 的值） |
@@ -45,7 +48,7 @@ Token 定義在 `src/app/index.css` 的 `:root` 和 `:root.dark`。顏色值跟�
 | 畫布的縮放按鈕 | `.react-flow__controls` | |
 | 下拉選單和動作選單 | `.sd-menu` | |
 | 圖表的 hover 提示框 | `.sd-tip` | |
-| 對話框 | `.sd-backdrop` 包 `.sd-dialog` | 遮罩模糊後面的 app；對話框是厚玻璃 |
+| 對話框 | `.sd-backdrop` 包 `.sd-dialog` | 遮罩模糊後面的 app；對話框是厚玻璃（96%：裡面要讀字，遮罩的灰色不能透進來）。手機的抽屜同理（93%） |
 
 新的浮層用 `--glass-bg` 加 `--glass-blur`。不要自己寫新的透明度和模糊值。
 
@@ -73,6 +76,8 @@ Token 定義在 `src/app/index.css` 的 `:root` 和 `:root.dark`。顏色值跟�
 | 時機 | 做法 | 在哪裡 |
 |---|---|---|
 | 按鈕被按下 | 縮到 0.955，放開彈回 | `.btn:active` |
+| 展開、收起（參數分組、`<details>`） | 箭頭轉 90 度，0.18 秒，不回彈 | `.sd-chev`、`summary::before` |
+| 滑到可以點的卡片上 | 邊框變藍、陰影變深 | `.sd-lift`、`.sd-practice-item` |
 | 開關切換 | 圓點用 `--spring` 移動 | `.sd-switch` |
 | 選單打開 | 從按鈕的角落放大出來（`sd-pop`） | `.sd-menu` |
 | 對話框打開、關閉 | 彈入；關閉時縮回 0.14 秒再移除 | `.sd-dialog`，`src/app/modal.ts` 的 `useExit()` |
@@ -132,6 +137,8 @@ Token 定義在 `src/app/index.css` 的 `:root` 和 `:root.dark`。顏色值跟�
 - **帶文字的按鈕最多 4 個**（範例、練習、課程、分享）。其他用 icon 或收進選單。「課程」是使用者要求加的（2026-11-18，連到 `/learn/`；寬度不到 1024px 只顯示圖示；手機在「更多」選單；embed 不顯示）；原本是 3 個，再加之前先改這條。
 - **對這份設計做的事**（新設計、開啟、匯入、存檔）放在設計名稱旁邊的檔案選單。
 - **設定一次就不常改的東西**（語言、深淺色）放在「更多」選單。
+- **外框表示輕重。** 去別的地方的（範例、練習、課程、GitHub）和選單按鈕用 `.btn-quiet`，沒有外框；對這份設計做的事（分享）有外框。課程頁和介紹頁的列也一樣。
+- 設計名稱平常像標題，滑過或編輯時才出現外框（`.sd-quiet-field`），寬度跟著文字。
 - 新功能先問：它屬於檔案選單、更多選單，還是真的需要自己的按鈕？預設答案是選單。
 - 選單用 `src/app/components/Menu.tsx` 的 `Menu`。下拉選值用 `src/app/components/Select.tsx` 的 `Select`。
 
@@ -139,7 +146,12 @@ Token 定義在 `src/app/index.css` 的 `:root` 和 `:root.dark`。顏色值跟�
 
 | 需要 | 用這個 |
 |---|---|
-| 按鈕 | `.btn`；主要動作加 `.btn-primary`；開著的狀態加 `.btn-on` |
+| 按鈕 | `.btn`；主要動作加 `.btn-primary`；開著的狀態加 `.btn-on`；列上的 icon、關閉按鈕加 `.btn-quiet`（滑過才有底色） |
+| 清單裡一組的名稱 | `.sd-group-label` |
+| 比例的滑桿 | `<input type="range">` 加 `.sd-range` 和 `--v`（0 到 1 的值） |
+| 展開箭頭 | `ChevronRight` 加 `.sd-chev`；`<details>` 自動有，不用 ▾ ▸ 字元 |
+| 達標、未達標 | `.sd-verdict` |
+| 一則發現（例：瓶頸） | `.card.sd-note-warn` |
 | 一組互斥或相關的小按鈕 | `.seg` 包 `.btn` |
 | 輸入框 | `.field` |
 | 下拉選值 | `src/app/components/Select.tsx` 的 `Select`（不用原生 `<select>`） |
@@ -167,7 +179,14 @@ Token 定義在 `src/app/index.css` 的 `:root` 和 `:root.dark`。顏色值跟�
 - **對話框**在手機上幾乎佔滿畫面；多欄的內容改成一欄（範例視窗的分類變成一列可以滑的按鈕）；標題列的說明文字換到標題下面一行（`.sd-dialog-head`、`.sd-dialog-sub`）。
 - 嵌入模式（`?embed=1`）不用手機版面。
 
-## 9. 改 UI 的檢查清單
+## 9. 圖表（`src/app/components/Chart.tsx`）
+
+- 只畫水平格線（`--line`）。直的線只有事件標記，才看得出來。
+- 小圖的標題只有一行，太長就截斷（完整的在 tooltip 和放大的圖）：多一行會把時間軸擠出卡片。括號裡的說明用次要的字。
+- 還沒有資料時，座標軸變淡。
+- 1440px 寬的視窗要放得下三張圖（每張至少 360px）和左邊的數字。
+
+## 10. 改 UI 的檢查清單
 
 1. 顏色和間距用 token，沒有寫死的值。
 2. 新的浮層用了 `--glass-bg` 和 `--glass-blur`；固定的面和資料沒有用玻璃。

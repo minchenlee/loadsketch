@@ -63,7 +63,7 @@ export function PasteDesign({ onClose }: { onClose: () => void }) {
         <div className="flex shrink-0 items-center gap-3 border-b border-[var(--line)] px-4 py-3">
           <ClipboardPaste size={18} className="muted" />
           <div className="text-[16px] font-semibold">{t('Paste design JSON')}</div>
-          <button className="btn ml-auto" onClick={close} aria-label={t('Close')}>
+          <button className="btn btn-quiet ml-auto" onClick={close} aria-label={t('Close')}>
             <X size={16} />
           </button>
         </div>

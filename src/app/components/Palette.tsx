@@ -26,16 +26,16 @@ export function Palette() {
   };
   return (
     <aside className="panel flex w-[232px] shrink-0 flex-col overflow-y-auto border-r" aria-label={t('Component')}>
-      <div className="px-3 pt-3 pb-1">
+      <div className="px-3.5 pt-3 pb-1">
         <div className="text-[15px] font-semibold">{t('Component')}</div>
-        <div className="faint text-[13px]">{t('Drag onto the canvas, or click to add it in the middle.')}</div>
+        <div className="faint mt-0.5 text-[13px] leading-snug">{t('Drag onto the canvas, or click to add it in the middle.')}</div>
       </div>
       {CATEGORY_ORDER.map((cat) => {
         const kinds = KIND_NAMES.filter((k) => KINDS[k].category === cat && !(practice && k === CUSTOM_KIND));
         if (!kinds.length) return null;
         return (
-          <div key={cat} className="px-2 pt-2">
-            <div className="faint px-1.5 pb-1 text-[13px] font-medium tracking-wide">{t(CATEGORY_LABEL[cat])}</div>
+          <div key={cat} className="px-2 pt-3">
+            <div className="sd-group-label px-1.5 pb-1">{t(CATEGORY_LABEL[cat])}</div>
             {kinds.map((k) => {
               const spec = KINDS[k];
               const Icon = ICONS[spec.icon];
@@ -63,7 +63,7 @@ export function Palette() {
         );
       })}
       <PresetList practice={practice} add={(p) => addAtCenter(p.kind, { label: p.name, params: p.params })} />
-      <div className="faint mt-auto px-3 py-3 text-[13px] leading-relaxed">
+      <div className="faint mt-auto px-3.5 py-3 text-[13px] leading-relaxed">
         {t('Drag from the dot on the right of a node to the dot on the left of another node to make a call. Select it and press Delete to remove it.')}
       </div>
     </aside>
@@ -107,11 +107,11 @@ function PresetList({ practice, add }: { practice: boolean; add: (p: Preset) => 
   return (
     <div className="px-2 pt-3" data-testid="presets">
       <div className="flex items-center gap-1 px-1.5 pb-1">
-        <div className="faint flex-1 text-[13px] font-medium tracking-wide">{t('My presets')}</div>
-        <button className="btn px-1.5 py-0.5" onClick={exportAll} disabled={!all.length} title={t('Save all presets to one file')} aria-label={t('Export presets')} data-testid="presets-export">
+        <div className="sd-group-label flex-1">{t('My presets')}</div>
+        <button className="btn btn-quiet px-1.5 py-0.5" onClick={exportAll} disabled={!all.length} title={t('Save all presets to one file')} aria-label={t('Export presets')} data-testid="presets-export">
           <Download size={13} />
         </button>
-        <button className="btn px-1.5 py-0.5" onClick={() => file.current?.click()} title={t('Add presets from a file')} aria-label={t('Import presets')} data-testid="presets-import">
+        <button className="btn btn-quiet px-1.5 py-0.5" onClick={() => file.current?.click()} title={t('Add presets from a file')} aria-label={t('Import presets')} data-testid="presets-import">
           <FileInput size={13} />
         </button>
         <input

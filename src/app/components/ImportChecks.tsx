@@ -49,7 +49,7 @@ export function ImportChecks({ onRun }: { onRun?: () => void }) {
             if ('none' in sim) return <div className="faint mt-2 border-t border-[var(--line)] pt-2 text-[13px]" data-testid="import-finding-nosim">{importMessage(`sim.none.${sim.none}`)}</div>;
             return (
               <div className="mt-2 border-t border-[var(--line)] pt-2">
-                <button className="inline-flex items-center gap-1 text-[13px] font-medium hover:underline" style={{ color: 'var(--accent)' }} onClick={() => simulate(sim.scenario)} data-testid="import-finding-simulate">
+                <button className="inline-flex items-center gap-1 text-[13px] font-medium hover:underline" style={{ color: 'var(--accent-ink)' }} onClick={() => simulate(sim.scenario)} data-testid="import-finding-simulate">
                   <Play size={12} aria-hidden />
                   {t('Simulate this')}
                 </button>

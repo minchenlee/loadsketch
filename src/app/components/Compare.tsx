@@ -123,7 +123,7 @@ function CompareDialog({ items, onClose }: { items: CompareItem[]; onClose: () =
           >
             {shared ? <Check size={14} /> : <Link size={14} />} <span className="sd-desk">{shared ? t('Copied') : t('Share')}</span>
           </button>
-          <button className="btn" onClick={close} aria-label={t('Close')} autoFocus>
+          <button className="btn btn-quiet" onClick={close} aria-label={t('Close')} autoFocus>
             <X size={16} />
           </button>
         </div>

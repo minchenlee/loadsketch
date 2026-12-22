@@ -166,13 +166,13 @@ export function TopBar() {
       <div className="sd-desk mx-2 h-5 w-px shrink-0" style={{ background: 'var(--line)' }} />
       {/* the design: its name, and next to it what you do with the file */}
       <input
-        className="field sd-name w-[340px] shrink font-medium"
+        className="field sd-name sd-quiet-field w-[340px] shrink font-medium"
         style={{ minWidth: 120 }}
         value={doc.name}
         aria-label={t('Design name')}
         onChange={(e) => useApp.getState().rename(e.target.value)}
       />
-      <Menu items={fileItems} className="btn shrink-0 px-1.5" aria-label={t('File')} title={t('File')} data-testid="file-menu">
+      <Menu items={fileItems} className="btn btn-quiet shrink-0 px-1.5" aria-label={t('File')} title={t('File')} data-testid="file-menu">
         <ChevronDown size={15} />
       </Menu>
       {dirty && <span className="sd-pill sd-desk shrink-0 whitespace-nowrap" style={{ '--pill': 'var(--warn)' } as React.CSSProperties}>{t('Not saved')}</span>}
@@ -208,17 +208,17 @@ export function TopBar() {
           if (f) void importPlan(f);
         }}
       />
-      <div className="ml-auto flex shrink-0 items-center gap-2">
-        <button className="btn" onClick={() => setBrowse(true)} aria-label={t('Examples')} data-testid="open-examples">
+      <div className="sd-bar-end ml-auto flex shrink-0 items-center gap-2">
+        <button className="btn btn-quiet" onClick={() => setBrowse(true)} aria-label={t('Examples')} data-testid="open-examples">
           <BookOpen size={14} /> <span className="sd-desk">{t('Examples')}</span>
         </button>
         {browse && <ExampleBrowser onClose={() => setBrowse(false)} />}
-        <button className="btn" onClick={() => setPractice(true)} title={t('Design briefs, constraint problems, on-call practice and your guess record')} aria-label={t('Practice')} data-testid="open-practice">
+        <button className="btn btn-quiet" onClick={() => setPractice(true)} title={t('Design briefs, constraint problems, on-call practice and your guess record')} aria-label={t('Practice')} data-testid="open-practice">
           <Dumbbell size={14} /> <span className="sd-desk">{t('Practice')}</span>
         </button>
         {practice && <PracticeDialog onClose={() => setPractice(false)} />}
         {!EMBEDDED && (
-          <a className="btn sd-desk" href={COURSE_URL} aria-label={t('Course')} title={t('Lessons: guess, run, read why, change the design')} data-testid="open-course">
+          <a className="btn btn-quiet sd-desk" href={COURSE_URL} aria-label={t('Course')} title={t('Lessons: guess, run, read why, change the design')} data-testid="open-course">
             {/* the label only where the bar has room for a fourth one (docs/design-system.md section 6) */}
             <GraduationCap size={14} /> <span className="hidden lg:inline">{t('Course')}</span>
           </a>
@@ -242,11 +242,11 @@ export function TopBar() {
           ))}
         </div>
         {!EMBEDDED && (
-          <a className="btn sd-desk px-2" href={REPO} target="_blank" rel="noopener noreferrer" aria-label="GitHub" title={t('View the source on GitHub')} data-testid="github-link">
+          <a className="btn btn-quiet sd-desk px-2" href={REPO} target="_blank" rel="noopener noreferrer" aria-label="GitHub" title={t('View the source on GitHub')} data-testid="github-link">
             <GithubMark />
           </a>
         )}
-        <Menu items={moreItems} className="btn px-2" align="end" aria-label={t('More')} title={t('More')} data-testid="more-menu">
+        <Menu items={moreItems} className="btn btn-quiet px-2" align="end" aria-label={t('More')} title={t('More')} data-testid="more-menu">
           <Ellipsis size={15} />
         </Menu>
       </div>

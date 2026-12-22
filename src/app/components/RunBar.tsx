@@ -153,7 +153,7 @@ export function RunBar() {
           </button>
         </>
       )}
-      <span className="sd-dot" style={{ background: status === 'running' ? 'var(--ok)' : status === 'paused' ? 'var(--warn)' : status === 'done' ? 'var(--accent)' : undefined }} aria-hidden />
+      <span className="sd-dot sd-dot-state ml-1" data-status={status} aria-hidden />
       <Clock />
       <Sep />
       {/* on a phone the row breaks here: the controls above, the scenario below */}
@@ -170,9 +170,10 @@ export function RunBar() {
         data-testid="speed"
       />
       <Sep />
-      <span className="muted sd-desk shrink-0">{t('Scenario')}</span>
+      {/* a narrow bar gives this word's room to the scenario's name (the menu has its own label) */}
+      <span className="muted sd-desk hidden shrink-0 min-[1100px]:inline">{t('Scenario')}</span>
       <Select
-        className="sd-run-scenario w-[230px] min-w-[120px] shrink"
+        className="sd-run-scenario w-[290px] min-w-[120px] shrink"
         aria-label={t('Scenario')}
         value={presetName}
         placeholder={t(scenario.name || CUSTOM)}
@@ -203,7 +204,7 @@ export function RunBar() {
         </span>
       ) : (
       <Select
-        className="sd-desk w-[100px] shrink-0"
+        className="sd-desk w-[106px] shrink-0"
         aria-label={t('Read ratio')}
         value={scenario.traffic.readRatio ?? 0.9}
         placeholder={t('{p}% read', { p: Math.round((scenario.traffic.readRatio ?? 0.9) * 100) })}
@@ -214,7 +215,7 @@ export function RunBar() {
       />
       )}
       <Select
-        className="sd-desk w-[96px] shrink-0"
+        className="sd-desk w-[86px] shrink-0"
         aria-label={t('Duration')}
         value={scenario.durationS ?? 60}
         placeholder={t('{s} s', { s: scenario.durationS ?? 60 })}
