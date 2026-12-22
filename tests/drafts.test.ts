@@ -38,6 +38,12 @@ describe('drafts', () => {
     for (let i = 0; i < 5; i++) expect(putDraft(s, draft(`d${i}`, i))).toBe(true);
     expect(ids(s)).toEqual(['d4', 'd3']);
   });
+  it('a draft too big to fit does not cost the ones already kept', () => {
+    const s = fake(1000);
+    putDraft(s, draft('a', 1));
+    expect(putDraft(s, draft('big', 2, 'x'.repeat(2000)))).toBe(false);
+    expect(ids(s)).toEqual(['a']);
+  });
   it('says so when nothing can be kept', () => {
     expect(putDraft(undefined, draft('a', 1))).toBe(false);
     expect(putDraft(fake(10), draft('a', 1))).toBe(false);

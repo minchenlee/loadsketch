@@ -18,13 +18,13 @@ const whatRuns = (d: Design, s: Scenario) => JSON.stringify([d.nodes.map(({ pos:
 
 /** The figures on screen are of the design before the last edits: say so. */
 function StaleNote() {
-  const stale = useApp((s) => s.status === 'done' && s.ran !== null && (s.dirty || s.scenario !== s.ran.scenario));
+  const done = useApp((s) => s.status === 'done' && s.ran !== null);
   const ran = useApp((s) => s.ran);
   const nodes = useApp((s) => s.nodes);
   const edges = useApp((s) => s.edges);
   const doc = useApp((s) => s.doc);
   const scenario = useApp((s) => s.scenario);
-  const changed = useMemo(() => stale && !!ran && whatRuns(toDesign(doc, nodes, edges), scenario) !== whatRuns(ran.design, ran.scenario), [stale, ran, doc, nodes, edges, scenario]);
+  const changed = useMemo(() => done && !!ran && whatRuns(toDesign(doc, nodes, edges), scenario) !== whatRuns(ran.design, ran.scenario), [done, ran, doc, nodes, edges, scenario]);
   if (!changed) return null;
   return (
     <div className="mb-2 shrink-0 text-[13px] leading-snug" style={{ color: 'var(--warn-ink)' }} role="status" data-testid="stale">

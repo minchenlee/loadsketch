@@ -66,7 +66,8 @@ function keep(s: AppState): void {
   const kept = putDraft(store, { id, at: Date.now(), design, scenario: s.scenario, ...(s.example ? { example: s.example } : {}), ...(problem ? { problem } : {}) });
   written = JSON.stringify([id, design, s.scenario]);
   useDrafts.setState({ id, kept });
-  tab(kept ? { id, url: location.href } : null);
+  // not kept: a reload goes back to the last edit that was
+  if (kept) tab({ id, url: location.href });
   refresh();
 }
 

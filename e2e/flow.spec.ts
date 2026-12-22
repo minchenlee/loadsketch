@@ -173,6 +173,10 @@ test('run errors name the cause, lead to it, and go when it is fixed; old result
   await expect(page.getByTestId('stale')).toHaveCount(0);
   await instances(page, 9);
   await expect(page.getByTestId('stale')).toBeVisible();
+  // saved to a file, the results are as old as before
+  await Promise.all([page.waitForEvent('download'), page.keyboard.press('ControlOrMeta+s')]);
+  await expect(page.getByTestId('kept')).toHaveCount(0);
+  await expect(page.getByTestId('stale')).toBeVisible();
   await page.evaluate(() => (window as unknown as W).__loadsketch.getState().remove({ type: 'node', id: 'lb' }));
   await page.keyboard.press('ControlOrMeta+Enter');
   const error = page.getByTestId('run-error');

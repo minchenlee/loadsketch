@@ -38,13 +38,15 @@ export function readDrafts(store: Store | undefined): Draft[] {
   }
 }
 
-/** Saves the list; with full storage the oldest go until it fits. False: nothing could be saved. */
+/** Saves the list; with full storage the oldest go until it fits. False: not even the newest fits, and storage stays as it was. */
 function write(store: Store | undefined, drafts: Draft[]): boolean {
   if (!store) return false;
   for (let keep = drafts.slice(0, MAX_DRAFTS); ; keep = keep.slice(0, -1)) {
+    // an empty list always fits, and would cost every draft there is
+    if (!keep.length && drafts.length) return false;
     try {
       store.setItem(DRAFTS_KEY, JSON.stringify({ schema: DRAFTS_SCHEMA, drafts: keep }));
-      return keep.length > 0 || !drafts.length;
+      return true;
     } catch {
       if (!keep.length) return false;
     }
