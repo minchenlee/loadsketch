@@ -1,239 +1,239 @@
-# 模擬模型（engine model）
+# The simulation model (engine model)
 
-這份文件說明模擬器怎麼算。數字要可信，假設就要寫清楚。
+This file explains how the simulator computes its results. For the numbers to be trusted, the assumptions have to be written down.
 
-英文摘要：[model.en.md](model.en.md)。
+The model has one purpose: show how capacity, latency and failures move through a design. It does not try to predict the numbers of a real system. If this file and the code in `src/engine/` disagree, the code is right.
 
-## 1. 時間和事件
+## 1. Time and events
 
-- 時間單位是毫秒（ms）。
-- 引擎是離散事件模擬（discrete-event simulation）：每件事是一個「在時間 t 要做的事」，放在最小堆積（min-heap）裡，依時間順序執行。同一時間的事件依加入順序執行。
-- 同一個設計、同一個情境、同一個種子（seed），結果完全一樣。
+- Time is in milliseconds (ms).
+- The engine is a discrete-event simulation: each thing is "something to do at time t", kept in a min-heap and run in time order. Events at the same time run in the order they were added.
+- The same design, the same scenario and the same seed always give exactly the same result.
 
-## 2. 流量
+## 2. Traffic
 
-- 到達：預設是 Poisson（隨機到達，間隔服從指數分佈）。也可以選 `constant`（等間隔）：下一個請求在「流量曲線下的面積」累積到 1 個請求時送出，所以兩個請求之間的短暫突波（cron、spike）也會算到。
-- 突波（spike）、爬升（ramp）、週期（wave）和排程（cron）用 thinning 做：把時間在每個事件的開始和結束點切段，每段先用該段的最高速率產生候選到達，再依當下速率接受。
-- 週期流量（`wave`）：倍數是 1 + `amplitude` × sin(2π(t − atS) / `periodS`)。`periodS` 是壓縮過的一天，例如 120 秒一輪。整數輪的平均倍數是 1。
-- 排程突波（`cron`）：從 `atS` 起每 `everyS` 秒一次，所有使用者在 `burstS` 秒內一起送出，這段時間倍數是 `multiplier`。加上 `jitterS` 時，同樣多的額外請求分散在 `burstS + jitterS` 秒內送出，倍數變成 1 + (`multiplier` − 1) × `burstS` / (`burstS` + `jitterS`)。所以 jitter 不減少請求，只降低尖峰。
-- GC 停頓（`pause`）：從 `atS` 起，節點每 `everyS` 秒停 `pauseMs` 毫秒（stop-the-world）。停頓時這台實例不做任何處理：正在做的工作暫停，停頓結束才繼續；新請求照常排隊。每台實例各自 GC：第 i 台的停頓往後移 i ÷ 台數 個週期。負載平衡器不知道哪一台在停頓（真實的負載平衡器也不知道）：least_conn 和 p2c 看到那台的進行中請求變多，就少送給它；round robin 和 random 照樣送，所以送到停頓那台的請求要等停頓結束。只有會處理請求的元件（API 伺服器、API Gateway、worker、快取、資料庫、物件儲存）受影響。
-- 流量移轉（`shift`）：從 `atS` 起，把 `from` → `to` 這條線（同樣兩端的每一條）的權重改成 `weight`。有 `forS` 時，權重在 `forS` 秒內直線變過去（每 0.5 秒更新一次），之後維持；沒有 `forS` 或 0 時立刻改。從開始那一刻的權重算起，所以前一個移轉可以接著下一個。照權重分流的元件（使用者、DNS、CDN、API Gateway、負載平衡器、限流器、保險絲）馬上照新的權重送；API 伺服器、worker、快取會呼叫全部下游，不照權重（設計檢查會提醒）。這就是金絲雀發布、藍綠切換、整區撤出。DNS 不另外模擬 TTL：權重改了，下一個請求就照新的權重（DNS failover 的 TTL 照舊）。
-- 網路分區（`partition`）：從 `atS` 起，`regions` 這兩區之間斷線（有 `forS` 時到 `atS + forS` 為止；可以重疊）。兩區之間的呼叫送不到：呼叫端等到自己的逾時（線的 `timeoutMs`，或使用者的逾時）。分區開始前送到、分區期間才做完的呼叫，回覆也送不回去。資料庫兩區之間的複製也送不到（副本記為沒收到）。使用者不在任何區域，兩邊都連得到。沒有區域的元件不會被切開。簡化：worker 從佇列拿訊息不受分區影響。資料庫的 split brain 見「資料庫的一致性」。
-- 部署新版本（`rollout`）：從 `atS` 起分 `waves` 波（預設 1）把新版本（程式或設定）換到 `node` 的實例上。沒有 `node` 時是全域推送：所有 API Gateway、API 伺服器和 worker 一起換。第 w 波把每個目標的前 ceil(w ÷ waves × 台數) 台換成新版本（還沒開的自動擴充實例也算：開機後就是新版本），每波觀察 `waveS` 秒（預設 60）。新版本處理時間乘上 `slow`、多一個錯誤率 `errorRate`（和節點自己的錯誤率疊加：1 − (1 − a)(1 − b)；API Gateway 沒有自己的錯誤率，新版本的錯誤率照樣作用），`crash: true` 時換上就故障。有 `haltAt` 時，每波觀察完看新版本實例這一波的失敗比例（包含下游回來的失敗；少於 20 個請求算 0；crash 一律算 100%）：超過 `haltAt` 就把全部新版本回滾（當掉的實例恢復），停止部署。沒有 `haltAt` 時跑完全部波數，新版本一直留著。時間軸記錄每一波、回滾和完成。縮放執行時，部署的目標保留全部實例（每波的比例才準）。範例 `bad-config-push`。
-- 重新分片（`reshard`）：從 `atS` 起把分片資料庫 `node` 改成 `toShards` 份。先複製資料 `forS` 秒（預設 60）：這段時間每一份（舊的和新的）處理時間乘上 1 + `copyLoad`（預設 0.5）。複製完切換：之後 key 照新的份數分（key 除以份數的餘數，所以大部分 key 換了分片）。新分片的實例從一開始就在（切換前閒著），所以使用率會被它們拉低。切換時不模擬短暫停寫，也不搬複製狀態（副本延遲、寫後讀從新分片重新算）。只能用在分片資料庫（設計檢查會擋）。
-- 寫後讀（`traffic.followReads`）：每筆成功的寫入，有這個比例的使用者在 `followAfterMs`（預設 100）毫秒後讀同一個 key（另一條亂數串流，所以 0 時結果完全不變）。有 API 時，這個讀取呼叫使用者 API 組合裡第一個讀取 API；沒有讀取 API 就不送。這些讀取算在流量裡（offered）。
-- 到達率上限是每秒 100 萬個請求（倍數疊太多時會被截在這裡）。
-- 每個請求有：讀或寫（依 `readRatio`）、一個 key（依 Zipf 分佈，`zipf: 0` 是均勻）。
-- 隨機數分成好幾條獨立的串流（到達、讀寫、key、抽樣、每個節點、每條邊）。所以兩個不同的設計跑同一個情境時，看到的流量完全一樣（common random numbers），比較才公平。
+- Arrivals: Poisson by default (random arrivals with exponentially distributed gaps). You can also choose `constant` (evenly spaced): the next request is sent when the area under the traffic curve adds up to one request, so short bursts between two requests (cron, spike) are counted too.
+- Spikes (spike), ramps (ramp), waves (wave) and schedules (cron) use thinning: time is cut into segments at each event's start and end, each segment first generates candidate arrivals at that segment's highest rate, and then accepts them at the current rate.
+- Wave traffic (`wave`): the multiplier is 1 + `amplitude` × sin(2π(t − atS) / `periodS`). `periodS` is a compressed day, for example one cycle every 120 seconds. Over whole cycles the average multiplier is 1.
+- Scheduled bursts (`cron`): from `atS`, once every `everyS` seconds, all users send together within `burstS` seconds, with multiplier `multiplier` during that time. With `jitterS`, the same number of extra requests is spread over `burstS + jitterS` seconds, and the multiplier becomes 1 + (`multiplier` − 1) × `burstS` / (`burstS` + `jitterS`). So jitter doesn't remove requests; it only lowers the peak.
+- GC pauses (`pause`): from `atS`, the node stops for `pauseMs` milliseconds every `everyS` seconds (stop-the-world). During a pause the instance does nothing: the work in progress pauses and resumes when the pause ends; new requests queue as usual. Each instance does its own GC: instance i's pause is shifted by i ÷ instances of a cycle. The load balancer doesn't know which instance is paused (a real load balancer doesn't either): least_conn and p2c see more requests in flight on that instance and send it fewer; round robin and random keep sending, so requests sent to the paused instance wait for the pause to end. Only components that process requests (API server, API Gateway, worker, cache, database, object storage) are affected.
+- Traffic shifts (`shift`): from `atS`, the weight of the `from` → `to` edge (every edge with the same two ends) changes to `weight`. With `forS`, the weight changes linearly over `forS` seconds (updated every 0.5 seconds) and then stays; with no `forS` or 0 it changes at once. It starts from the weight at that moment, so one shift can follow another. Components that split traffic by weight (users, DNS, CDN, API Gateway, load balancer, rate limiter, circuit breaker) send by the new weights at once; API servers, workers and caches call all their downstreams and ignore weights (the design check warns about this). This is a canary release, a blue-green switch, or a region evacuation. DNS TTL is not simulated separately here: once the weight changes, the next request follows the new weight (the TTL of DNS failover still applies).
+- Network partitions (`partition`): from `atS`, the two `regions` are cut off from each other (until `atS + forS` with `forS`; partitions may overlap). Calls between the two regions don't arrive: the caller waits until its own timeout (the edge's `timeoutMs`, or the user's timeout). For a call that arrived before the partition and finishes during it, the reply can't get back either. Database replication between the two regions doesn't arrive (the replica counts it as not received). Users are in no region and can reach both sides. Components with no region are never cut off. Simplification: workers taking messages from a queue are not affected by partitions. For database split brain, see "Database consistency".
+- Deploying a new version (`rollout`): from `atS`, the new version (code or config) replaces the instances of `node` in `waves` waves (1 by default). With no `node` it is a global push: every API Gateway, API server and worker changes together. Wave w turns the first ceil(w ÷ waves × instances) instances of each target into the new version (autoscaled instances not yet started count too: they boot as the new version), and each wave is watched for `waveS` seconds (60 by default). The new version multiplies processing time by `slow` and adds an error rate `errorRate` (combined with the node's own error rate as 1 − (1 − a)(1 − b); an API Gateway has no error rate of its own, and the new version's error rate still applies); with `crash: true` it fails as soon as it is installed. With `haltAt`, after each wave it looks at the failure share of the new-version instances in that wave (including failures coming back from downstream; fewer than 20 requests counts as 0; a crash always counts as 100%): above `haltAt` it rolls back every new-version instance (crashed instances recover) and stops the deploy. Without `haltAt` it runs every wave and the new version stays. The timeline records each wave, rollback and completion. In a scaled run, the deploy targets keep all their instances (so each wave's share is right). Example `bad-config-push`.
+- Resharding (`reshard`): from `atS`, the sharded database `node` changes to `toShards` shards. First data is copied for `forS` seconds (60 by default): during that time every shard (old and new) has its processing time multiplied by 1 + `copyLoad` (0.5 by default). After the copy it switches: keys are then split by the new count (key modulo the shard count, so most keys change shard). The new shards' instances exist from the start (idle before the switch), so they pull utilization down. The switch does not simulate a brief write pause and does not move replication state (replica lag and read-your-writes start fresh on the new shards). Only for sharded databases (the design check blocks other kinds).
+- Read-your-writes (`traffic.followReads`): after each successful write, this share of users reads the same key `followAfterMs` (100 by default) milliseconds later (on a separate random stream, so with 0 the results don't change at all). With APIs, this read calls the first read API in the user's API mix; with no read API, nothing is sent. These reads count as traffic (offered).
+- The arrival rate is capped at 1 million requests per second (stacking too many multipliers is cut off here).
+- Each request has a read or write (by `readRatio`) and a key (Zipf distributed; `zipf: 0` is uniform).
+- Random numbers come from several independent streams (arrivals, read or write, keys, sampling, each node, each edge). So two different designs running the same scenario see exactly the same traffic (common random numbers), which makes a comparison fair.
 
-## 3. 元件的共同模型：站（station）
+## 3. The shared component model: stations
 
-API 伺服器、API Gateway、worker、快取、資料庫、物件儲存都是「站」：
+API servers, API Gateways, workers, caches, databases and object storage are all "stations":
 
-- 每個站有 `instances` 台實例。每台有 `concurrency` 個槽（slot，可以想成執行緒或連線）。
-- 請求來了，有空槽就開始；沒有就排隊（FIFO）。排隊超過 `queueLimit` 就拒絕（`queue_full`）。
-- **阻塞模型（blocking）**：請求在等自己的下游回應時，也一直佔著槽。這和真實的執行緒池一樣：下游變慢，上游的槽會被佔滿，整條路跟著變慢（連鎖變慢）。
-- 處理時間服從 Gamma 分佈，用平均值（mean）和變異係數（cv）描述：`cv: 1` 是指數分佈，`cv: 0` 是固定時間。
+- Each station has `instances` instances. Each instance has `concurrency` slots (think threads or connections).
+- When a request arrives it starts if there is a free slot; otherwise it queues (FIFO). Past `queueLimit` it is rejected (`queue_full`).
+- **Blocking model**: while a request waits for its downstream to reply, it keeps holding its slot. This is how a real thread pool works: when the downstream slows down, the upstream's slots fill up and the whole path slows down (a cascading slowdown).
+- Processing time follows a Gamma distribution, described by its mean and coefficient of variation (cv): `cv: 1` is exponential, `cv: 0` is a fixed time.
 
-## 4. 各元件
+## 4. Components
 
-| 元件 | 行為 |
+| Component | Behaviour |
 |---|---|
-| 使用者（client） | 產生請求。請求超過 `clientTimeoutMs` 就算逾時。 |
-| DNS | 解析快取沒命中時多花 `lookupMs`，然後轉給下一個節點。 |
-| CDN | 讀取依 `hitRatio` 在邊緣直接回應；沒命中和寫入轉給來源。 |
-| API Gateway | 站。做完自己的處理後轉給下一個節點。 |
-| 負載平衡器 | 把請求分給下游所有實例：`round_robin`、`least_conn`、`p2c`（隨機挑兩台選比較閒的）、`random`。跳過它認為不健康的實例（見下面的「Health check 與 gray failure」）。 |
-| 限流器 | `limit: rate`：token bucket，每秒補 `ratePerSec` 個 token，最多存 `burst` 個。`concurrency`：已放行、還沒回應的請求最多 `maxConcurrent` 個。`both`：兩個都檢查。超過就回 429（`rate_limited`）。`scope: per_client` 時每個使用者節點（租戶）各有一份額度；`appliesTo: batch` 時只限可丟棄的請求。 |
-| API 伺服器（service） | 站。自己處理完，依序（或並行）呼叫下游。讀取時，如果同時接了快取和資料庫，就用 cache-aside：先查快取，沒命中才查資料庫，再非同步把值寫回快取。寫入時先寫資料庫，再讓快取失效。 |
-| 保險絲（circuit breaker） | 看最近 `windowS` 秒的呼叫。失敗比例超過 `failureRatio`（且至少 `minCalls` 次）就跳開：`openMs` 內直接拒絕（`circuit_open`）。之後放 `halfOpenCalls` 個試探請求：全成功就關上，有一個失敗就再跳開。 |
-| 快取 | 站。`fixed` 模式依 `hitRatio` 決定命中；`lru` 模式真的記住 key（容量 `capacityKeys`、可設 `ttlS`）。多台實例時用 key 分配。快取後面直接接資料庫時是 read-through／write-through。LRU 模式另有防擊穿設定，見下面「快取擊穿」。 |
-| 資料庫 | 站。寫入到主庫；讀取依 `readFrom` 到副本或主庫。每筆寫入，每個副本也要花 `writeMs × replicaApplyRatio` 套用。 |
-| 分片資料庫 | 用 key 分到 `shards` 個分片，每個分片是一個主庫（加副本）。熱門 key 會讓某個分片特別忙。 |
-| 佇列 | 寫入花 `enqueueMs` 後馬上回應（ack）。訊息等 worker 有空槽時再交出去（competing consumers）。超過 `maxDepth` 拒絕。交付方式見下面「佇列的交付方式」。 |
-| Worker | 站。從佇列拿訊息處理，再呼叫下游。從「進佇列」到「處理完」的時間算在非同步延遲。`poisonRate` 比例的訊息是毒訊息：每次處理都失敗（依訊息 id 固定）。 |
-| 物件儲存 | 站。GET 花 `getMs`，PUT 花 `putMs`。 |
-| 自訂服務（custom） | 目錄裡沒有的服務（例如搜尋、金流商、寄信）。站：使用者填台數、每台同時處理數、處理時間、排隊上限、錯誤率，和依序或並行呼叫下游。行為和 API 伺服器的共用路徑一樣（同時接快取和資料庫時是 cache-aside），但沒有自動擴充、過載保護、outbox 和分批部署。圖示和每台每小時的價格也由使用者填。練習題（需求題、限制題、值班、課程挑戰）不能用。 |
+| Users (client) | Generate requests. A request that takes longer than `clientTimeoutMs` counts as a timeout. |
+| DNS | On a resolver cache miss it spends an extra `lookupMs`, then forwards to the next node. |
+| CDN | Reads are answered at the edge according to `hitRatio`; misses and writes go to the origin. |
+| API Gateway | A station. After its own processing it forwards to the next node. |
+| Load balancer | Spreads requests over every downstream instance: `round_robin`, `least_conn`, `p2c` (pick two at random and choose the less busy one), `random`. It skips instances it thinks are unhealthy (see "Health checks and gray failure" below). |
+| Rate limiter | `limit: rate`: a token bucket that refills `ratePerSec` tokens per second and holds at most `burst`. `concurrency`: at most `maxConcurrent` requests let through and not yet answered. `both`: checks both. Over the limit it returns 429 (`rate_limited`). With `scope: per_client`, each user node (tenant) has its own allowance; with `appliesTo: batch`, it only limits droppable requests. |
+| API server (service) | A station. After its own processing it calls its downstreams in order (or in parallel). On a read, if it is connected to both a cache and a database, it uses cache-aside: read the cache first, read the database only on a miss, then write the value back to the cache asynchronously. On a write it writes the database first, then invalidates the cache. |
+| Circuit breaker | Looks at the calls in the last `windowS` seconds. When the failure share is above `failureRatio` (with at least `minCalls` calls), it opens: for `openMs` it rejects at once (`circuit_open`). Then it lets `halfOpenCalls` probe requests through: if all succeed it closes, and if one fails it opens again. |
+| Cache | A station. `fixed` mode decides hits by `hitRatio`; `lru` mode really remembers keys (capacity `capacityKeys`, optional `ttlS`). With several instances, keys are spread across them. A cache connected directly to a database is read-through/write-through. LRU mode also has stampede protection settings; see "Cache stampede" below. |
+| Database | A station. Writes go to the primary; reads go to replicas or the primary by `readFrom`. For every write, each replica also spends `writeMs × replicaApplyRatio` to apply it. |
+| Sharded database | Keys are split into `shards` shards, each a primary (plus replicas). A hot key makes one shard especially busy. |
+| Queue | A write takes `enqueueMs` and is acknowledged at once (ack). Messages are handed out when a worker has a free slot (competing consumers). Past `maxDepth` it rejects. For delivery modes, see "Queue delivery" below. |
+| Worker | A station. Takes messages from a queue, processes them, then calls its downstreams. The time from "enqueued" to "done" counts as async latency. A `poisonRate` share of messages are poison messages: they fail every time they are processed (fixed by message id). |
+| Object storage | A station. GET takes `getMs`, PUT takes `putMs`. |
+| Custom service (custom) | A service not in the catalog (for example search, a payment provider, email). A station: the user fills in instances, concurrency per instance, processing time, queue limit, error rate, and calling downstreams in order or in parallel. It behaves like the API server's shared path (cache-aside when connected to both a cache and a database), but has no autoscaling, overload protection, outbox or staged rollouts. The icon and the hourly price per instance are also filled in by the user. Practice problems (brief problems, constraint problems, on-call, course challenges) can't use it. |
 
-### 佇列的交付方式
+### Queue delivery
 
-- `delivery: at_most_once`（預設）：訊息交給 worker 就刪掉。worker 處理失敗或故障，訊息就遺失（算非同步失敗）。
-- `delivery: at_least_once`（像 SQS）：訊息交給 worker 後隱藏 `visibilityTimeoutMs`，worker 成功才刪除。
-  - 失敗或故障：時間到後訊息重新出現，排到佇列最後（記在 `redelivered`）。
-  - 太慢：時間到時還沒做完，訊息也會重新出現；如果有空的 worker 拿走它，同一則訊息會做兩次（記在 `duplicates`）。所以 worker 要冪等。
-  - `maxReceives` > 0：一則訊息被拿了這麼多次還沒成功，就移到 DLQ（記在 `dlq`，算非同步失敗），不再重試。0 = 沒有 DLQ，一直重試。
-  - 已經被做完的訊息，如果還在佇列裡，輪到它時直接跳過。
-- `messageTtlS` > 0：訊息從第一次進佇列算起超過這個時間，輪到它（或它重新出現）時就丟掉（記在佇列的 `expired`，算非同步失敗）。
-- 設計檢查會提醒：visibility timeout 比 worker 的平均處理時間短；worker 有毒訊息但沒有 DLQ。
-- `ordering: fifo`（像 SQS FIFO、Kafka 的 partition）：訊息依 key 分成 `groups` 組（key 除以組數的餘數，預設 16）。同一組一次只交出一則：前一則成功、最多一次時失敗、進 DLQ 或過期，才交下一則。其他的停在後面，第一次停下時記一次 `holBlocked`。所以組數也是同時能處理的訊息數上限。
-  - 至少一次時，失敗的訊息要等 visibility timeout 後重新出現、再做；這段時間整組都在等。毒訊息會卡住整組，直到它進 DLQ（`maxReceives` 次 × visibility timeout）。這就是 head-of-line blocking。
-  - 佇列深度算交得出的訊息加停在後面的訊息。
+- `delivery: at_most_once` (default): a message is deleted once it is handed to a worker. If the worker fails or crashes, the message is lost (counted as an async failure).
+- `delivery: at_least_once` (like SQS): after a message is handed to a worker it is hidden for `visibilityTimeoutMs`, and deleted only when the worker succeeds.
+  - Failure or crash: when the time is up the message reappears at the back of the queue (counted in `redelivered`).
+  - Too slow: if the work is not done when the time is up, the message reappears too; if a free worker takes it, the same message is processed twice (counted in `duplicates`). So workers must be idempotent.
+  - `maxReceives` > 0: a message taken this many times without success moves to the DLQ (counted in `dlq`, as an async failure) and is not retried again. 0 = no DLQ, retry forever.
+  - A message that is already done but still in the queue is skipped when its turn comes.
+- `messageTtlS` > 0: a message older than this, counted from when it first entered the queue, is dropped when its turn comes (or when it reappears) (counted in the queue's `expired`, as an async failure).
+- The design check warns when: the visibility timeout is shorter than the worker's mean processing time; a worker has poison messages but there is no DLQ.
+- `ordering: fifo` (like SQS FIFO, Kafka partitions): messages are split by key into `groups` groups (key modulo the group count, 16 by default). Each group hands out only one message at a time: the next one goes only after the previous one succeeds, fails under at-most-once, goes to the DLQ or expires. The others wait behind it, and the first time a group stalls it counts one `holBlocked`. So the group count is also the limit on messages processed at the same time.
+  - Under at-least-once, a failed message has to wait for the visibility timeout to reappear and run again; the whole group waits meanwhile. A poison message blocks its whole group until it goes to the DLQ (`maxReceives` × the visibility timeout). This is head-of-line blocking.
+  - Queue depth counts the messages that can be handed out plus those waiting behind them.
 
-### 寫入同時送訊息：dual write 和 outbox
+### Writing and sending a message together: dual write and outbox
 
-API 伺服器或 worker 的寫入計畫裡同時有一個儲存（資料庫、分片資料庫、object storage）和一個佇列時：
+When an API server's or worker's write plan has both a store (database, sharded database, object storage) and a queue:
 
-- `outbox: off`（預設）：兩個是分開的呼叫（照 `calls` 依序或平行）。一個成功、另一個失敗時（例如佇列故障、逾時），資料和訊息不一致，記在節點的 `dualWriteGaps`。依序時先寫儲存，所以常見的是「資料存了、訊息沒送」，使用者還看到失敗。
-- `outbox: on`（transactional outbox）：訊息和資料在同一筆交易寫進儲存，所以請求不呼叫佇列，儲存寫成功就算成功。之後 relay 把訊息送到佇列；失敗就等 `outboxRetryMs`（預設 1000）再送，直到成功（記在 `outboxRetries`）。簡化：relay 不佔槽、不額外讀儲存（像 CDC 讀 log），訊息在 commit 後立刻送第一次。
-- 只看儲存和佇列兩種步驟；快取失效、其他服務的呼叫照舊。
+- `outbox: off` (default): they are two separate calls (in order or in parallel by `calls`). When one succeeds and the other fails (for example the queue is down or times out), the data and the message disagree, counted in the node's `dualWriteGaps`. In order, the store is written first, so the common case is "data saved, message not sent", while the user still sees a failure.
+- `outbox: on` (transactional outbox): the message is written to the store in the same transaction as the data, so the request does not call the queue and succeeds once the store write succeeds. A relay then sends the message to the queue; on failure it waits `outboxRetryMs` (1000 by default) and sends again until it succeeds (counted in `outboxRetries`). Simplification: the relay takes no slot and does no extra store reads (like CDC reading the log), and the message is first sent right after commit.
+- Only the store and queue steps are looked at; cache invalidation and calls to other services are unchanged.
 
-### 請求優先級和降載（load shedding）
+### Request priority and load shedding
 
-- 每個使用者節點有 `priority`：`critical`（關鍵）、`normal`（一般，預設）、`batch`（可丟棄：batch、爬蟲、bot）。它送出的請求都帶這個優先級，非同步訊息也一樣。
-- API Server 和 API Gateway 可以改排隊方式（Facebook〈Fail at Scale〉的做法）：
-  - `queueOrder`：`fifo`（預設，先來先做）、`lifo`（後來先做）、`adaptive_lifo`（平常 FIFO；佇列最近 100 ms 都沒清空過時，改成 LIFO）。過載時 FIFO 輪到的請求，呼叫端多半已經逾時放棄；LIFO 先做最新的請求，做完的才有人收。代價是排在最舊的請求等更久，可能一直輪不到。
-  - `codelTargetMs`（CoDel，0 = 關）：佇列最近 100 ms 內清空過時，一個請求最多排 100 ms；一直沒清空（塞車）時，最多排 `codelTargetMs`。輪到時已經排超過的請求，直接丟掉（`codel`），不做呼叫端可能已經不等的白工。`codel` 失敗會照 `retries` 重試。Facebook 用 5 ms 和 100 ms。
-- API Server 和 API Gateway 有 `shedAt`（0 = 關）：一台的位置都滿、而且排隊數 ≥ `queueLimit × shedAt` 時，新來的 batch 請求直接拒絕（`shed`）。一般和關鍵請求照常排隊，直到排隊上限。
-- 被降載和被限流（429）一樣，不重試。
-- 這是簡化：排隊仍然是先到先做，沒有依優先級插隊；一般和關鍵請求沒有分開的門檻。
-- 多個使用者節點可以當成不同的租戶或請求類別：結果裡每個使用者節點有自己的成功和失敗數，CLI 會列出各自的失敗率。
-- 設計檢查會提醒：設了降載門檻或「只限可丟棄的請求」，但沒有使用者送 batch 請求。
+- Each user node has a `priority`: `critical`, `normal` (default), or `batch` (droppable: batch jobs, crawlers, bots). Every request it sends carries this priority, and so do async messages.
+- API Servers and API Gateways can change how they queue (the approach in Facebook's "Fail at Scale"):
+  - `queueOrder`: `fifo` (default, first come first served), `lifo` (last come first served), `adaptive_lifo` (FIFO normally; LIFO when the queue has not emptied in the last 100 ms). Under overload, the requests FIFO gets to have mostly been given up on by their callers already; LIFO does the newest requests first, so finished work still has someone waiting for it. The cost is that the oldest queued requests wait longer and may never get a turn.
+  - `codelTargetMs` (CoDel, 0 = off): when the queue has emptied within the last 100 ms, a request may queue at most 100 ms; when it hasn't (congestion), at most `codelTargetMs`. A request that has queued longer than that when its turn comes is dropped (`codel`), so no work is done that the caller may no longer wait for. A `codel` failure is retried by `retries`. Facebook uses 5 ms and 100 ms.
+- API Servers and API Gateways have `shedAt` (0 = off): when all of an instance's slots are full and the queue is ≥ `queueLimit × shedAt`, new batch requests are rejected at once (`shed`). Normal and critical requests queue as usual up to the queue limit.
+- Shed requests, like rate-limited ones (429), are not retried.
+- This is a simplification: the queue is still first come first served, with no priority jumping; normal and critical requests have no separate thresholds.
+- Several user nodes can stand for different tenants or request classes: each user node has its own success and failure counts in the result, and the CLI lists each one's failure rate.
+- The design check warns when a shedding threshold or "only droppable requests" is set but no user sends batch requests.
 
-### 資料庫副本的複製延遲（replication lag）
+### Database replica lag (replication lag)
 
-- 主庫寫完一筆，每個副本在 `replicaDelayMs` 後收到它，再排隊、花 `writeMs × replicaApplyRatio` 套用。
-- 從主庫寫完到副本套用完，這筆寫入在副本上是「還沒套用」。副本的複製延遲 = 最舊一筆還沒套用的寫入，已經等了多久。
-- 讀副本時，如果這個 key 有還沒套用的寫入，就算一次「讀到舊資料」（`staleReads`）。讀副本的總數記在 `replicaReads`。key 越集中（`keys.zipf` 大）、延遲越長，舊資料越多。
-- `maxLagMs` > 0：選副本讀取時，跳過延遲超過這個值的副本（像 ProxySQL 的 `max_replication_lag`）。全部副本都太落後時，讀主庫，所以主庫會變忙。
-- 每秒結束時，記下最落後的副本延遲（`replLagMs`），整次執行的最大值是 `maxReplLagMs`。
-- 副本故障、佇列滿時，送不到的寫入記在 `replicationDropped`，不再算「還沒套用」。這是簡化：真的資料庫會在副本恢復後補上，期間那個副本一直落後。
-- `replicaApplyRatio` = 0 時不模擬複製，也不計算舊資料。
-- 寫後讀（情境的 `followReads`）：讀副本時，如果這個 key 在副本上有「commit 時間不晚於這個使用者那筆寫入」的還沒套用寫入，這個使用者就看不到自己的寫入，算一次 `rywMisses`。
-- `readYourWrites: primary`：寫後讀在寫入後 `rywWindowMs`（預設 2000）毫秒內送到主庫（像「寫完一段時間讀主庫」的 session 規則）。`rywMisses` 變 0，主庫讀取變多。視窗比複製延遲短就沒用。
+- After the primary finishes a write, each replica receives it `replicaDelayMs` later, queues it, and spends `writeMs × replicaApplyRatio` applying it.
+- From when the primary finishes until the replica has applied it, the write is "not yet applied" on that replica. A replica's lag = how long its oldest not-yet-applied write has been waiting.
+- On a replica read, if the key has a write not yet applied, it counts as one stale read (`staleReads`). The total replica reads are counted in `replicaReads`. The more concentrated the keys (higher `keys.zipf`) and the longer the delay, the more stale data.
+- `maxLagMs` > 0: when choosing a replica to read from, skip replicas lagging more than this (like ProxySQL's `max_replication_lag`). When every replica is too far behind, it reads the primary, so the primary gets busier.
+- At the end of each second the lag of the most-behind replica is recorded (`replLagMs`), and the maximum over the run is `maxReplLagMs`.
+- When a replica is down or its queue is full, writes that can't be delivered are counted in `replicationDropped` and no longer count as "not yet applied". This is a simplification: a real database would catch up after the replica recovers, and that replica would lag the whole time.
+- With `replicaApplyRatio` = 0, replication is not simulated and stale data is not counted.
+- Read-your-writes (the scenario's `followReads`): on a replica read, if the key has a not-yet-applied write on the replica whose commit time is no later than this user's write, the user can't see their own write, and it counts as one `rywMisses`.
+- `readYourWrites: primary`: reads after a write go to the primary within `rywWindowMs` (2000 by default) milliseconds of the write (like a "read the primary for a while after writing" session rule). `rywMisses` drops to 0 and primary reads increase. A window shorter than the replica lag doesn't help.
 
-### 資料庫的一致性：列鎖和 split brain
+### Database consistency: row locks and split brain
 
-- 列鎖（`locks: row`）：寫入同一個 key 要先拿這個 key 的鎖。鎖被別的寫入拿著時，這筆寫入等著（佔著連線槽），算一次 `lockWaits`。寫完後交易再握鎖 `lockHoldMs` 毫秒才 commit、回覆、放鎖（交易裡還有別的查詢）。所以一個 key 每秒最多 1000 ÷（`writeMs` + `lockHoldMs`）筆寫入。熱門 key（`zipf` 大）會讓寫入排成一列。故障時，鎖跟著交易一起消失。扇出寫入（每個副本都寫）不拿鎖。讀取不拿鎖（像 MVCC）。開了列鎖時不縮小模擬（k = 1）：縮小流量會讓熱門 key 的寫入變少，看不出競爭。
-- 網路分區和自動 failover：分區開始時，主庫和某個副本在被切開的兩邊，而且開了 `failover: auto`，就在 `failoverS` 後檢查：還切開、主庫沒故障，就把對面最跟得上的副本升為主庫（遺失它還沒收到的寫入，記在 `lostWrites`）。簡化：failover 控制器在副本那一側，所以它看不到主庫就以為主庫故障。
-- 舊主庫還活著（zombie）。它那一側連不到新主庫，寫入就送到舊主庫，commit 成功，但不複製給任何人。這些寫入記在 `divergentWrites`：分區結束時，時間軸寫出「舊主庫在分區期間收了幾筆寫入，新主庫沒有」。舊主庫之後變成新主庫的副本。不模擬合併或回滾那些寫入。
-- `fencing: on`：新主庫一升起，舊主庫就拒絕寫入（`down`），連正在做的寫入也不能 commit（像 epoch token）；分區結束、舊主庫變回副本時還沒做完的寫入也一樣。沒開 fencing 時，這些寫入算分歧。不再分歧，代價是舊主庫那一側在分區期間不能寫。
-- 範例 `split-brain`。
+- Row locks (`locks: row`): a write to a key must first take that key's lock. While another write holds it, this write waits (holding its connection slot) and counts one `lockWaits`. After the write, the transaction holds the lock for another `lockHoldMs` milliseconds before it commits, replies and releases it (the transaction has other queries too). So one key takes at most 1000 ÷ (`writeMs` + `lockHoldMs`) writes per second. A hot key (high `zipf`) makes its writes line up. On a failure, the lock goes away with the transaction. Fan-out writes (writing every replica) take no lock. Reads take no lock (like MVCC). With row locks on, the simulation is not scaled down (k = 1): scaling down the traffic would reduce writes to the hot key and hide the contention.
+- Network partitions and automatic failover: when a partition starts with the primary and a replica on opposite sides and `failover: auto` is on, it checks after `failoverS`: if they are still cut off and the primary is not down, it promotes the most up-to-date replica on the other side (losing the writes it hasn't received yet, counted in `lostWrites`). Simplification: the failover controller is on the replica's side, so when it can't see the primary it assumes the primary is down.
+- The old primary is still alive (a zombie). Its side can't reach the new primary, so writes go to the old primary, commit, and replicate to no one. These writes are counted in `divergentWrites`: when the partition ends, the timeline says "the old primary took N writes during the partition that the new primary doesn't have". The old primary then becomes a replica of the new one. Merging or rolling back those writes is not simulated.
+- `fencing: on`: as soon as the new primary is promoted, the old primary rejects writes (`down`), and even writes in progress can't commit (like an epoch token); the same goes for writes still in progress when the partition ends and the old primary becomes a replica. Without fencing, those writes count as divergent. No more divergence, at the cost that the old primary's side can't write during the partition.
+- Example `split-brain`.
 
-### 自動擴充（autoscale）
+### Autoscaling (autoscale)
 
-API Gateway、API 伺服器和 worker 可以開 `autoscale: on`，行為像 Kubernetes HPA：
+API Gateways, API servers and workers can turn on `autoscale: on`, which behaves like Kubernetes HPA:
 
-- `instances` 是最少台數，`maxInstances` 是最多台數。
-- 每 `scaleEveryS` 秒看一次上線實例的忙碌程度（佔用的槽 ÷ 全部的槽）。差距在 10% 以內不動；否則想要的台數 = `ceil(上線台數 × 忙碌程度 ÷ targetUtil)`，限制在最少和最多之間。
-- 擴充：新實例先開機 `bootS` 秒（不接請求），上線後 `warmS` 秒內是冷的：處理時間乘上 `coldFactor`，隨時間線性降回 1 倍。
-- 縮減：只在沒有實例開機時。想要的台數要在 `scaleDownS` 秒（縮減穩定窗，預設 300）內每次檢查都比上線台數少才減；一次減到這段時間內想要的最多台數。被減的實例不再接新請求，手上的工作做完才關。
-- 自動擴充的節點，使用率用「開著的時間」當分母；沒有排隊理論對照值。
-- 結果的 `autoscale` 有最少、最多、最高同時上線、結束時上線、開機次數和關機次數。時間軸記錄每次擴充、上線和縮減。
-- 開機依賴：從自動擴充節點出發、`on: boot` 的線只在開機時用。每台新實例開機 `bootS` 秒後，對每條 boot 線呼叫一次（一個讀取，照線的逾時和重試）；全部成功才上線，有一個失敗就記一次 `bootFails`，再等 `bootS` 秒重開。重開期間它還算「開機中」，所以不會多開別台。一般請求不走 boot 線；boot 線不算迴圈。像拿設定、向服務註冊、拉映像檔：那個下游壞了，就加不了機器。範例 `provisioning`。
-- 控制面依賴：`on: control` 的線給節點的控制器用：自動擴充每次檢查前、資料庫自動 failover 決定前（故障和網路分區兩種）、DNS failover 每秒的健康檢查前，對每條 control 線呼叫一次（一個讀取，照線的逾時）。全部成功才照常做；有一個失敗，這次就不動作（看不到監控），記一次 `blindChecks`，時間軸記錄看不到和恢復。failover 看不到時，每 `failoverS` 再試一次，直到主庫恢復、已經換掉或分區結束。像監控系統跑在它要監控的叢集上、服務發現跟著故障（Roblox 2021、AWS us-east-1 2021）。一般請求不走 control 線；control 線不算迴圈。設計檢查會提醒：control 線的起點沒有控制器；boot 或 control 線沒有設逾時（被分區切開時會一直等）。範例 `blind-autoscaler`。
+- `instances` is the minimum and `maxInstances` the maximum.
+- Every `scaleEveryS` seconds it looks at how busy the in-service instances are (slots in use ÷ all slots). Within 10% it does nothing; otherwise the wanted count = `ceil(in-service instances × busy ÷ targetUtil)`, bounded by the minimum and maximum.
+- Scaling up: a new instance first boots for `bootS` seconds (taking no requests), and for `warmS` seconds after it goes into service it is cold: processing time is multiplied by `coldFactor`, falling linearly back to 1×.
+- Scaling down: only when no instance is booting. The wanted count has to be below the in-service count at every check for `scaleDownS` seconds (the scale-down stabilization window, 300 by default); it then drops to the highest wanted count in that window. A removed instance takes no new requests and shuts down after finishing the work it has.
+- For an autoscaled node, utilization uses "time switched on" as the denominator; there is no queueing-theory comparison.
+- The result's `autoscale` has the minimum, maximum, peak in service at once, in service at the end, boots and shutdowns. The timeline records each scale-up, going into service and scale-down.
+- Boot dependencies: edges from an autoscaled node with `on: boot` are used only at boot. `bootS` seconds after a new instance starts booting, it calls each boot edge once (one read, with the edge's timeout and retries); it goes into service only if all succeed, and if any fails it counts one `bootFails`, waits another `bootS` seconds and restarts. While restarting it still counts as "booting", so no extra instances are started. Normal requests don't use boot edges, and boot edges don't count as loops. This is like fetching config, registering with a service, or pulling an image: if that downstream is broken, no machines can be added. Example `provisioning`.
+- Control plane dependencies: edges with `on: control` are for the node's controller: before each autoscaling check, before an automatic database failover decision (both for a failure and for a network partition), and before each per-second health check of DNS failover, it calls each control edge once (one read, with the edge's timeout). It acts as usual only if all succeed; if any fails it does nothing this time (it can't see its metrics), counts one `blindChecks`, and the timeline records going blind and recovering. When failover can't see, it tries again every `failoverS` until the primary recovers, has been replaced, or the partition ends. This is like a monitoring system running on the cluster it monitors, or service discovery failing along with it (Roblox 2021, AWS us-east-1 2021). Normal requests don't use control edges, and control edges don't count as loops. The design check warns when: a control edge starts at a node with no controller; a boot or control edge has no timeout (it would wait forever when cut off by a partition). Example `blind-autoscaler`.
 
-### 函式（function，像 AWS Lambda）
+### Functions (function, like AWS Lambda)
 
-`function` 是無伺服器函式。它不用自動擴充，而是每個請求各用一個執行環境：
+`function` is a serverless function. It doesn't use autoscaling; instead each request uses its own execution environment:
 
-- 每個執行環境一次只處理 1 個請求，不排隊。等下游時也占著這個環境。
-- 請求到達時，先用最近閒下來的環境（溫的）。沒有空的，就開一個新的：冷啟動 `coldStartMs`，這段時間算在這個請求的延遲裡。
-- 同時的環境數（開著的，含冷啟動中的）不超過 `maxConcurrency`。開新環境的速度不超過每 10 秒 `scalePer10s` 個（token bucket，一開始是滿的）。兩個條件有一個不允許，同步的請求就被拒（`rate_limited`，429）。
-- 閒置 `idleS` 秒的環境被收回（每 min(`idleS`, 10) 秒檢查一次）。`provisioned` 個環境一開始就備好、不收回，也算在上限裡。
-- 環境用到才建立；收回的環境之後重用。所以實例數最多是「同時開著最多的那一刻」，不是 `maxConcurrency`。
-- 從 queue 來（event source mapping）：每則訊息先找溫的環境；沒有，就開新環境（每則訊息最多開一個）。到了上限或擴充速率，訊息留在 queue 裡等，不算失敗。環境做完一則就再拿下一則。簡化：沒有模擬 SQS 輪詢器自己的擴充速度（AWS 是每分鐘最多加 300 個併發）。
-- 負載平衡器和 API Gateway 把請求交給函式本身，由函式挑環境。
-- 使用率 = 忙碌的環境數 ÷ `maxConcurrency`（瓶頸也這樣比）。結果的 `function` 有上限、`provisioned`、最多同時開著的環境、結束時開著的環境、冷啟動次數和被拒次數。沒有每個環境一列，也沒有排隊理論對照值。
-- 縮放執行時，`maxConcurrency`、`provisioned`、`scalePer10s` 都除以 k；k 最多到 `maxConcurrency` ÷ 10（至少留 10 個環境）。
-- 沒有做：部署新版本（`rollout`）不換函式的環境；指定某一個環境的故障事件。範例 `serverless-db`。
+- Each execution environment handles only 1 request at a time, with no queue. It stays occupied while waiting for downstreams.
+- When a request arrives it first uses the most recently idle environment (warm). If none is free, it starts a new one: a cold start of `coldStartMs`, which counts in that request's latency.
+- The number of environments at once (open ones, including those cold starting) is at most `maxConcurrency`. New environments open no faster than `scalePer10s` per 10 seconds (a token bucket that starts full). If either condition doesn't allow it, a synchronous request is rejected (`rate_limited`, 429).
+- An environment idle for `idleS` seconds is reclaimed (checked every min(`idleS`, 10) seconds). `provisioned` environments are ready from the start, never reclaimed, and count toward the limit.
+- Environments are created when needed; reclaimed ones are reused later. So the instance count is at most "the moment with the most open at once", not `maxConcurrency`.
+- From a queue (event source mapping): each message first looks for a warm environment; if there is none, it opens a new one (at most one per message). At the limit or the scaling rate, the message stays in the queue and waits, which does not count as a failure. An environment that finishes a message takes the next one. Simplification: the SQS poller's own scaling speed is not simulated (AWS adds at most 300 concurrency per minute).
+- Load balancers and API Gateways hand requests to the function itself, and the function picks the environment.
+- Utilization = busy environments ÷ `maxConcurrency` (the bottleneck uses the same comparison). The result's `function` has the limit, `provisioned`, the most environments open at once, environments open at the end, cold starts and rejections. There is no row per environment and no queueing-theory comparison.
+- In a scaled run, `maxConcurrency`, `provisioned` and `scalePer10s` are all divided by k; k goes up to at most `maxConcurrency` ÷ 10 (leaving at least 10 environments).
+- Not done: a new version deploy (`rollout`) doesn't replace function environments; failure events aimed at one specific environment. Example `serverless-db`.
 
-### 快取擊穿（cache stampede）
+### Cache stampede
 
-熱門 key 過期後，在第一個請求把值寫回之前，所有讀這個 key 的請求都沒命中，一起去查資料庫。查詢越慢、key 越熱，同時去查的請求越多。這三個設定只在 `lru` 模式有作用：
+After a hot key expires, until the first request writes the value back, every request reading that key misses and goes to the database together. The slower the query and the hotter the key, the more requests go at once. These three settings work only in `lru` mode:
 
-- `ttlJitter`：每次寫入時，TTL 乘上 (1 − `ttlJitter` × u)，u 是 0 到 1 的亂數。同一時間寫入的 key（例如冷啟動時）就不會同一時間過期。
-- `stampede: coalesce`（合併查詢，singleflight）：快取後面直接接資料庫（read-through）時，同一台快取上同一個 key 同時只查一次；其他沒命中的請求不佔槽，等那一次的結果。結果算 `coalesced`。快取故障時，等待的請求一起失敗。
-- `stampede: lease`（Facebook memcache 的做法）：服務自己查資料庫（cache-aside）時，第一個沒命中的請求拿到這個 key 的 lease，去查資料庫再寫回。lease 有效期間（`leaseMs`），其他沒命中的請求收到「等一下」，`leaseWaitMs` 後再問一次快取。寫回或刪除這個 key 時 lease 結束。一個請求最多等 `leaseMs`，之後自己去查資料庫（不拿 lease）；請求的 deadline 過了也不再等。等待次數算 `leaseWaits`；每次「等一下」也算一次沒命中（命中率的分母包含它）。
-- 沒有模型化：lease 防止「舊值覆蓋新值」（stale set）的效果。這個模擬器不追蹤快取裡的值新不新。
+- `ttlJitter`: on each write the TTL is multiplied by (1 − `ttlJitter` × u), where u is a random number from 0 to 1. Keys written at the same time (for example during a cold start) then don't expire at the same time.
+- `stampede: coalesce` (merged queries, singleflight): when the cache is connected directly to a database (read-through), one key on one cache instance is queried only once at a time; other requests that miss take no slot and wait for that one result. The result counts `coalesced`. If the cache fails, the waiting requests fail together.
+- `stampede: lease` (Facebook memcache's approach): when the service queries the database itself (cache-aside), the first request that misses gets a lease on the key, queries the database and writes back. While the lease is valid (`leaseMs`), other requests that miss are told "wait a moment" and ask the cache again after `leaseWaitMs`. The lease ends when the key is written back or deleted. A request waits at most `leaseMs`, then queries the database itself (without a lease); it also stops waiting when the request's deadline has passed. Waits count `leaseWaits`; each "wait a moment" also counts as one miss (the hit rate's denominator includes it).
+- Not modelled: the lease's protection against an old value overwriting a new one (stale sets). This simulator doesn't track whether a cached value is fresh.
 
-### 快取跨區複製
+### Cross-region cache replication
 
-- 快取 → 快取的線是跨區複製，不是呼叫：來源快取每次寫入（cache-aside 的寫回、read-through 的填入、write-through）和刪除，經過這條線的延遲（兩區不同時是跨區延遲）之後，套到目標快取上負責這個 key 的那台，用目標的 TTL。不佔目標的槽。複製過去的不再往外複製，所以兩邊互連不會來回繞（設計檢查不把它當迴圈）。
-- 目標那台故障時，這筆複製丟掉。送出或送到時兩區之間網路分區，也丟掉（分區結束前送出的，結束後才到也丟）。結果裡目標快取的 `replicationApplied`、`replicationDropped` 是套用和丟掉的筆數。
-- 只有 LRU 模式的快取有作用（固定命中率模式沒有 key）。
-- 用途：整區撤出時，接手那一區的快取已經是熱的（範例 `region-cutover`）。
+- A cache → cache edge is cross-region replication, not a call: each write (a cache-aside write-back, a read-through fill, a write-through) and delete on the source cache is applied, after the edge's latency (the cross-region latency when the regions differ), to the target cache instance that owns the key, with the target's TTL. It takes no slot on the target. Replicated entries are not replicated onward, so caches connected both ways don't bounce entries back and forth (the design check doesn't treat it as a loop).
+- When the target instance is down, the replicated entry is dropped. When the two regions are partitioned at send or arrival time, it is dropped too (entries sent before the partition ends and arriving after it are also dropped). The target cache's `replicationApplied` and `replicationDropped` in the result count applied and dropped entries.
+- It only works for LRU caches (fixed hit rate mode has no keys).
+- Use: in a region evacuation, the receiving region's cache is already warm (example `region-cutover`).
 
-## 5. 邊（呼叫）
+## 5. Edges (calls)
 
-- `latencyMs`：單程網路延遲，去和回各算一次。從使用者出發的邊預設 20 ms，其他預設 0.5 ms。
-- `on`：`all`、`read`、`write`、`boot` 或 `control`，決定哪些請求走這條邊（`boot`：只有自動擴充的新實例開機時呼叫；`control`：只有節點的控制器呼叫，見「自動擴充」）。
-- 建立連線（`connectMs`，0 = 不算）：每一份呼叫要一條連線。呼叫端的每台實例對每條邊有一個閒置連線池：送出時拿最新的閒置連線；沒有，或最新的也閒置超過 `idleS` 秒（預設 60，那就全部關掉），就開一條新的，先付 `connectMs`（TCP＋TLS 握手），記在邊的 `connects`。呼叫結束時連線放回池（逾時的呼叫連線重設，不放回）。`keepAlive: off` 時每份呼叫都開新連線。所以同時呼叫的數量變多（流量突增、下游變慢）時，要開更多連線，延遲跟著變高。不模擬連線數上限、TLS session 恢復或伺服器端的握手成本。
-- `weight`：一個節點有多條同類邊時，依權重分配。權重 0 的邊不收流量。
-  - 負載平衡器：各邊權重都一樣時，所有邊後面的實例合成一個池，照策略挑（和沒有權重一樣）。權重不一樣時，先依權重挑一條邊（跳過後面沒有健康實例的邊；都不健康時在全部裡挑），再在那條邊的實例裡照策略挑。重試只在同一條邊的實例裡換。
-- `timeoutMs`：呼叫者等多久就放棄。**被呼叫的一方不知道呼叫者放棄了，會繼續做完**（白做的工）。
-- 截止時間傳遞（deadline propagation）預設關閉：使用者放棄以後，中間的服務照樣呼叫下游、照樣重試。真實系統沒做這件事時就是這樣，也是重試放大流量的原因之一。使用者元件設 `deadline: propagate` 時，請求帶著截止時間 = 送出時間 + `clientTimeoutMs`：
-  - 每一跳最多等 `min(timeoutMs, 剩下的時間)`。
-  - 過了截止時間就不送出、不重試。
-  - 排隊排到過了截止時間的工作，開始前直接丟掉，記在節點的 `expired`，不算該節點的失敗。
-  - 佇列訊息是新的請求，不帶截止時間。
-- 負載平衡器的連線數（`least_conn`、`p2c` 用的）從送出開始算，到回覆送回來或呼叫者逾時放棄為止。回覆在呼叫者放棄之後才回來，算「太晚」（`late`）。
-- Health check 與 gray failure：gray failure 是「實例還活著，但變慢或一直出錯」。情境的 `slow` 和 `errors` 加上 `instance` 時，只影響那一台。負載平衡器的 `healthCheck` 決定它怎麼知道哪台壞了：
-  - `instant`（預設，理想化）：立刻知道哪台故障（`down`），但不知道變慢或出錯。
-  - `liveness`：每 `hcIntervalS` 秒檢查每台一次（各台的檢查時間平均錯開）。只有故障的實例檢查失敗。連續 `hcThreshold` 次失敗才移出，移出後連續 `hcThreshold` 次成功才放回。所以故障後約 `hcIntervalS` × `hcThreshold` 秒內，請求還是會送到故障的實例（失敗原因 `down`）。
-  - `deep`：像真的請求一樣檢查。以那台的錯誤率失敗；預估時間（服務時間 × 變慢倍數 ×（1 + 排隊數 ÷ 槽數））超過 `hcTimeoutMs` 也算失敗。這是簡化：檢查本身不佔槽，也不算進統計。
-  - 檢查把所有實例都移出時，負載平衡器改送給所有已註冊的實例（fail open，和 AWS ALB、Envoy 的 panic threshold 一樣）。
-  - `outlier: on`（被動檢查，像 Envoy 的 outlier detection）：看真實請求的回覆。同一台連續 `outlierErrors` 次失敗就剔除 `ejectS` 秒，之後放回來再試。算失敗的是像 Envoy consecutive 5xx 的回覆：錯誤、逾時、故障，和過載的拒絕（排隊滿了、降載、CoDel）。依賴的元件造成的失敗也算（真實的 proxy 也分不出來），所以最多同時剔除一條邊後面現在服務中實例的一半（至少 1 台；自動擴展還沒開的實例不算）。成功和其他回覆（例如限流的 429）把連續失敗數歸零。負載平衡器後面是資料庫、快取或不分實例的元件時，health check 和自動剔除不作用：那個目標被當成一個整體，故障時立刻跳過（設計檢查會提醒）。
-  - 結果：負載平衡器的 `hcRemoved`（health check 移出次數）和 `ejections`（剔除次數）。
-- 佇列交給 worker 的線不看 `timeoutMs`、`retries` 和 `throttleK`；設計檢查會提醒。失敗後要不要重送，由佇列的 `delivery` 決定。
-- `retries`、`backoffMs`：失敗後重試，等待時間是 full jitter：`random(0, backoffMs × 2^(n−1))`。被限流（429）、被降載（`shed`）、保險絲跳開和呼叫端自適應限流（`throttled`）都不重試。
-- `retryBudget`（重試預算，0 = 不限）：最近 10 秒內，這條邊的重試數最多是第一次呼叫數的 `retryBudget` 倍（例如 0.1 = 10%）。超過時不重試，直接回傳失敗，記在邊的 `denied`。重試在送出時才算。這是 gRPC retry throttling、Envoy retry budget 的簡化版。
-- `throttleK`（呼叫端自適應限流，0 = 不用）：Google SRE 書「Handling Overload」的 client-side adaptive throttling。呼叫端記住最近 10 秒這條邊的 requests（送出的呼叫，加上在本地擋掉的）和 accepts（成功的呼叫）。每次要送出前，以機率 max(0, (requests − K × accepts) ÷ (requests + 1)) 在本地直接失敗（`throttled`），不送出去，也不重試。
-  - 送出的呼叫在結果知道時（回覆、逾時）才算進 requests，所以還在路上的呼叫不會被當成失敗。送出 5 秒還沒有結果的呼叫，在第 5 秒先算進 requests（沒有 accept）；之後成功只再加一個 accept。所以下游完全卡住、又沒設逾時時，自適應限流也會啟動。在本地擋掉的呼叫立刻算進 requests。
-  - 穩定過載時，送出的呼叫約是成功數的 K 倍，其他在本地擋掉；下游少做很多白工。代價：有些擋掉的呼叫其實下游有空，所以成功數會少一點。
-  - 書上用 2 分鐘的窗口；這裡的模擬時間短，用 10 秒。
-  - 恢復要時間：下游全部失敗一陣子後，窗口裡幾乎都是失敗，呼叫端只放很少的呼叫出去。每次成功多放大約 K 次，送出量慢慢變大；要等成功數追上 requests ÷ K 才完全不擋。
-- `bulkhead`（隔艙，0 = 不限）：呼叫端每台實例最多同時有幾個呼叫走這條邊（Hystrix 的 thread-pool bulkhead）。名額從送出開始佔用，到回覆或逾時為止；重試等待時不佔。滿了就在本地直接失敗（`bulkhead`），不送出、不重試。呼叫端是 API Server、API Gateway、Worker、快取時，名額是每台實例各自的；呼叫端不分實例時（例如負載平衡器、保險絲），名額是整條邊共用。
-- `fallback: on`（降級回應）：這條邊的呼叫最後還是失敗（重試用完、逾時、保險絲跳開、隔艙已滿、自適應限流）時，呼叫端改用備用回應：呼叫算成功，但標成「降級」，一路往上傳。使用者收到的成功回應裡，有降級的另外算在 `summary.degraded`（只有設計裡有邊開了 fallback 時才有這個欄位）。邊的 `fallbacks` 是改用備用回應的次數。快取旁路（cache-aside）讀資料庫時拿到降級回應，不會寫進快取；read-through、write-through 也一樣。快取旁路（cache-aside）的查詢不用降級回應：呼叫端也連著資料庫，快取查不到或故障時本來就會去讀資料庫（設計檢查會提醒）。read-through 快取不同：呼叫端只連快取，快取故障時降級回應照樣作用。保險絲（circuit breaker）出去的邊開了降級回應時，保險絲還是把那次呼叫算成失敗，所以下游壞掉時照樣會跳開；跳開後被擋下的呼叫也改用降級回應，不會回 `circuit_open`。
-  - 只開 fallback 不夠：呼叫還是要等到逾時才失敗，呼叫端的槽一樣被卡住。只開 bulkhead 也不夠：擋下的呼叫讓請求失敗。兩個一起用，慢的下游只卡住幾個名額，其他請求立刻拿到降級回應。
-- `hedgeMs`（對沖請求，0 = 不用）：讀取送出 `hedgeMs` 還沒有回覆，就再送一份（Dean & Barroso〈The Tail at Scale〉的 hedged request）。只對讀取；寫入重送不安全，不對沖。
-  - 經過負載平衡器時，第二份送到另一台實例（只有一台時才可能同一台）。第二份也佔隔艙名額；名額滿了就不送第二份。逾時（`timeoutMs`）算整次呼叫，不是每份各算。
-  - 先成功的那份算數。一份失敗、另一份還在路上時，等另一份；兩份都失敗才算失敗（然後照 `retries` 重試，重試也會對沖）。
-  - 輸的那份下游照樣做完（不取消），回來時不算「放棄後才回來」（`late`）。第二份算在邊的 `calls` 裡，另外記在 `hedges`；第二份先成功的次數記在 `hedgeWins`。
-  - 通常把 `hedgeMs` 設成這條邊平常的 p95：多送約 5% 的呼叫，就能把一台慢實例造成的長尾壓下來。
-- `fanout`（扇出，0 或 1 = 只送一份）：每個呼叫同時送給終點的 `fanout` 份（scatter-gather），每份是一個獨立的工作，佔終點的槽、各自排隊。
-  - 分片資料庫：送給 key 所在的分片和接下來的分片，最多全部分片。每個分片照平常的規則選主庫或副本。一個分片沒有能服務的實例時，那份直接失敗（`down`）。
-  - 資料庫：送給主庫和副本裡的 `fanout` 台（寫入一定包含主庫）。寫入直接寫到每一份（像 Cassandra 的 leaderless 寫入），不再另外複製，所以不計算副本延遲和讀到舊資料。
-  - 其他有實例的節點（API Server、Worker、快取、物件儲存）：送給不同的、正在服務的實例，輪流挑起點。自動擴充中還在開機或正在退役的實例不收；故障的實例算一份失敗。終點沒有實例（負載平衡器、佇列、保險絲…）時不作用（設計檢查會提醒）。
-  - 從佇列或負載平衡器出發的線不作用：佇列把每個訊息交給一個 worker，負載平衡器每次只挑一台（設計檢查會提醒）。要送給多台，請在呼叫端直接連到終點的那條線上設扇出。
-  - 大於可用的數量時，就送給全部。扇出時不送對沖請求。逾時、重試、隔艙都算整次呼叫。邊的 `copies` 是送出的份數；終點的 `arrivals` 每份各算一次。
-  - 長尾放大：一份慢的機率是 p 時，N 份裡至少一份慢的機率是 1 − (1 − p)^N。100 份、每份 1% 慢，63% 的呼叫會碰到慢的那份（〈The Tail at Scale〉）。
-- `quorum`（0 = 等全部送出的份數）：扇出時，成功的份數到 `quorum` 就回覆；失敗的份數多到湊不到 `quorum` 時就失敗（用第一個讓它湊不到的失敗原因）。`quorum` 比 `fanout` 大時當作 `fanout`。能送的份數比 `quorum` 少時（例如只有 1 台、扇出 3、等 2），呼叫一開始就失敗（`down`，像 Cassandra 的 UnavailableException），不會把 `quorum` 降到能送的份數。沒等到的份數照樣做完，下游負載不變。3 份等 2 份時，一份慢或一份故障都看不出來；等全部時，最慢的那份決定延遲。
-  - 情境的 `scale`（模擬 1/k 的流量和容量）不會減少扇出終點的實例數：份數和真實一樣。
+- `latencyMs`: one-way network latency, counted once going and once returning. Edges from users default to 20 ms, others to 0.5 ms.
+- `on`: `all`, `read`, `write`, `boot` or `control` decides which requests take this edge (`boot`: called only when a new autoscaled instance boots; `control`: called only by the node's controller; see "Autoscaling").
+- Opening connections (`connectMs`, 0 = not counted): each copy of a call needs a connection. Each caller instance has an idle connection pool per edge: a call takes the newest idle connection; if there is none, or even the newest has been idle longer than `idleS` seconds (60 by default, in which case all are closed), it opens a new one and first pays `connectMs` (the TCP + TLS handshake), counted in the edge's `connects`. When the call ends the connection goes back into the pool (a timed-out call's connection is reset and not returned). With `keepAlive: off`, every call opens a new connection. So when more calls run at once (a traffic spike, a slower downstream), more connections have to be opened and latency goes up with them. Connection limits, TLS session resumption and the server's handshake cost are not simulated.
+- `weight`: when a node has several edges of the same type, traffic is split by weight. An edge with weight 0 gets no traffic.
+  - Load balancer: when every edge has the same weight, the instances behind all the edges form one pool, picked by the strategy (the same as no weights). When weights differ, it first picks an edge by weight (skipping edges with no healthy instance behind them; when none is healthy it picks among all), then picks among that edge's instances by the strategy. Retries switch only among the instances of the same edge.
+- `timeoutMs`: how long the caller waits before giving up. **The callee doesn't know the caller gave up and keeps working to the end** (wasted work).
+- Deadline propagation is off by default: after a user gives up, the services in the middle still call their downstreams and still retry. That is how real systems behave when they don't do this, and one reason retries amplify traffic. When the user component sets `deadline: propagate`, the request carries a deadline = send time + `clientTimeoutMs`:
+  - Each hop waits at most `min(timeoutMs, time left)`.
+  - Past the deadline nothing is sent and nothing is retried.
+  - Work that has queued past the deadline is dropped before it starts, counted in the node's `expired`, and not as that node's failure.
+  - Queue messages are new requests and carry no deadline.
+- The load balancer's connection count (used by `least_conn` and `p2c`) runs from send until the reply comes back or the caller times out and gives up. A reply that comes back after the caller gave up counts as "too late" (`late`).
+- Health checks and gray failure: a gray failure is "the instance is still alive but slow or keeps failing". When a scenario's `slow` and `errors` have an `instance`, they affect only that one. The load balancer's `healthCheck` decides how it learns which instance is broken:
+  - `instant` (default, idealized): it knows at once which instance is down (`down`), but not when one is slow or failing.
+  - `liveness`: every `hcIntervalS` seconds it checks each instance once (the checks are spread evenly across instances). Only a down instance fails the check. It is removed after `hcThreshold` failures in a row, and put back after `hcThreshold` successes in a row. So for about `hcIntervalS` × `hcThreshold` seconds after a failure, requests still go to the down instance (failure reason `down`).
+  - `deep`: checks like a real request. It fails at the instance's error rate; it also fails when the estimated time (service time × slowdown × (1 + queued ÷ slots)) is above `hcTimeoutMs`. This is a simplification: the check itself takes no slot and isn't counted in the statistics.
+  - When the checks remove every instance, the load balancer sends to all registered instances instead (fail open, like the AWS ALB and Envoy's panic threshold).
+  - `outlier: on` (passive checks, like Envoy's outlier detection): looks at the replies to real requests. An instance with `outlierErrors` failures in a row is ejected for `ejectS` seconds, then put back to try again. Failures are replies like Envoy's consecutive 5xx: errors, timeouts, down, and overload rejections (queue full, shed, CoDel). Failures caused by a dependency count too (a real proxy can't tell them apart either), so at most half of the instances currently in service behind one edge are ejected at once (at least 1; autoscaled instances not yet started don't count). Successes and other replies (for example a 429 from rate limiting) reset the consecutive failure count. When the load balancer sits in front of a database, a cache, or a component without instances, health checks and ejection don't apply: that target is treated as one whole and is skipped at once when it is down (the design check warns about this).
+  - Results: the load balancer's `hcRemoved` (removals by health check) and `ejections` (ejections).
+- Edges from a queue to a worker ignore `timeoutMs`, `retries` and `throttleK`; the design check warns about this. Whether to redeliver after a failure is decided by the queue's `delivery`.
+- `retries`, `backoffMs`: retry after a failure, waiting with full jitter: `random(0, backoffMs × 2^(n−1))`. Rate limited (429), shed (`shed`), open breaker and client-side adaptive throttling (`throttled`) are not retried.
+- `retryBudget` (retry budget, 0 = unlimited): over the last 10 seconds, this edge's retries are at most `retryBudget` times its first calls (for example 0.1 = 10%). Over that it doesn't retry and returns the failure directly, counted in the edge's `denied`. A retry is counted when it is sent. This is a simplified gRPC retry throttling or Envoy retry budget.
+- `throttleK` (client-side adaptive throttling, 0 = off): the client-side adaptive throttling from the Google SRE book's "Handling Overload". The caller remembers this edge's requests (calls sent, plus those blocked locally) and accepts (successful calls) over the last 10 seconds. Before each send, with probability max(0, (requests − K × accepts) ÷ (requests + 1)) it fails locally (`throttled`), without sending and without retrying.
+  - A sent call counts in requests when its result is known (reply, timeout), so calls still on the way aren't treated as failures. A call with no result 5 seconds after sending counts in requests at second 5 (with no accept); a later success adds only an accept. So adaptive throttling also kicks in when the downstream is completely stuck and has no timeout. Calls blocked locally count in requests at once.
+  - Under steady overload, the calls sent are about K times the successes, and the rest are blocked locally; the downstream does much less wasted work. The cost: some blocked calls would have found the downstream free, so successes drop a little.
+  - The book uses a 2-minute window; simulation time here is short, so it uses 10 seconds.
+  - Recovery takes time: after the downstream fails completely for a while, the window is almost all failures and the caller lets very few calls out. Each success lets about K more out, so the send volume grows slowly; it stops blocking only once successes catch up to requests ÷ K.
+- `bulkhead` (0 = unlimited): the most calls each caller instance can have on this edge at once (Hystrix's thread-pool bulkhead). A slot is held from send until the reply or timeout; not while waiting to retry. When full it fails locally (`bulkhead`), without sending and without retrying. When the caller is an API Server, API Gateway, Worker or cache, the slots are per instance; when the caller has no instances (for example a load balancer or circuit breaker), the slots are shared by the whole edge.
+- `fallback: on` (fallback response): when a call on this edge finally fails (retries used up, timeout, open breaker, bulkhead full, adaptive throttling), the caller uses a fallback response instead: the call counts as a success but is marked "degraded", and that passes all the way up. Among the successful responses users get, degraded ones are counted separately in `summary.degraded` (the field exists only when some edge in the design has fallback on). The edge's `fallbacks` is how many times the fallback was used. When a cache-aside read of the database gets a degraded response, it is not written to the cache; the same goes for read-through and write-through. Cache-aside lookups don't use fallbacks: the caller is also connected to the database, and when the cache misses or is down it reads the database anyway (the design check warns about this). A read-through cache is different: the caller is connected only to the cache, so the fallback still applies when the cache is down. When an edge out of a circuit breaker has fallback on, the breaker still counts that call as a failure, so it still opens when the downstream is broken; calls blocked after it opens also use the fallback instead of returning `circuit_open`.
+  - Fallback alone is not enough: the call still waits for the timeout before it fails, and the caller's slots are stuck all the same. A bulkhead alone is not enough either: the blocked calls make requests fail. Used together, a slow downstream ties up only a few slots, and the other requests get a fallback response at once.
+- `hedgeMs` (hedged requests, 0 = off): if a read has no reply `hedgeMs` after it was sent, send a second copy (the hedged request from Dean & Barroso's "The Tail at Scale"). Reads only; resending a write isn't safe, so writes are not hedged.
+  - Through a load balancer, the second copy goes to another instance (the same one only when there is just one). The second copy also takes a bulkhead slot; when the slots are full no second copy is sent. The timeout (`timeoutMs`) covers the whole call, not each copy.
+  - The copy that succeeds first counts. When one copy fails and the other is still on the way, it waits for the other; it fails only when both fail (then retries by `retries`, and retries are hedged too).
+  - The downstream still finishes the losing copy (no cancellation), and when it comes back it doesn't count as "came back after giving up" (`late`). The second copy counts in the edge's `calls`, and also in `hedges`; the times the second copy succeeded first count in `hedgeWins`.
+  - Usually `hedgeMs` is set to this edge's normal p95: about 5% more calls can push down the long tail caused by one slow instance.
+- `fanout` (0 or 1 = send only one copy): each call is sent to `fanout` copies of the target at once (scatter-gather); each copy is a separate job that takes a slot on the target and queues on its own.
+  - Sharded database: sent to the key's shard and the shards after it, up to all shards. Each shard picks its primary or a replica by the usual rules. When a shard has no instance that can serve, that copy fails at once (`down`).
+  - Database: sent to `fanout` of the primary and replicas (a write always includes the primary). Writes go directly to every copy (like Cassandra's leaderless writes) and are not replicated separately, so replica lag and stale reads are not counted.
+  - Other nodes with instances (API Server, Worker, cache, object storage): sent to different instances in service, rotating the starting point. Autoscaled instances still booting or being retired don't take copies; a down instance counts as one failed copy. When the target has no instances (load balancer, queue, circuit breaker…), it doesn't apply (the design check warns about this).
+  - It doesn't apply on edges from a queue or a load balancer: a queue hands each message to one worker, and a load balancer picks one instance each time (the design check warns about this). To send to several, set the fan-out on the edge where the caller connects directly to the target.
+  - When it is larger than what is available, it sends to all of them. Fan-out calls are not hedged. Timeouts, retries and bulkheads all cover the whole call. The edge's `copies` is the number of copies sent; the target's `arrivals` counts each copy once.
+  - Tail amplification: when one copy is slow with probability p, at least one of N copies is slow with probability 1 − (1 − p)^N. With 100 copies, each 1% slow, 63% of calls hit a slow copy ("The Tail at Scale").
+- `quorum` (0 = wait for every copy sent): with fan-out, it replies once `quorum` copies succeed; it fails once so many copies fail that `quorum` can't be reached (with the first failure reason that made it unreachable). A `quorum` larger than `fanout` is treated as `fanout`. When fewer copies can be sent than `quorum` (for example only 1 instance, fan-out 3, wait for 2), the call fails at the start (`down`, like Cassandra's UnavailableException) and `quorum` is not lowered to what can be sent. The copies not waited for still finish, so the downstream load is the same. Waiting for 2 of 3 copies hides one slow or down copy; waiting for all, the slowest copy decides the latency.
+  - The scenario's `scale` (simulating 1/k of the traffic and capacity) doesn't reduce the instance count of fan-out targets: the copy count stays the same as in reality.
 
-## 6. 指標
+## 6. Metrics
 
-- 暖機（`warmupS`）期間的資料不算進總結。
-- 使用率、吞吐量、每個元件的 rps：只算「暖機後到流量結束」這段。
-- 量測區間是「暖機後的第一個完整窗口」到「流量結束前的最後一個完整窗口」。時長不是窗口的整數倍時，最後不滿一個窗口的部分不算。窗口太長、放不下一個完整窗口時，會自動縮短並提醒。
-- 總結（送出、成功、失敗、延遲）：所有在量測區間內**送出**的請求，一直追到它結束（包括流量結束後才完成的）。
-- 每個時間點（每秒）的成功數、失敗數和延遲，按**完成**的時間算；送出數按送出的時間算。這和監控儀表板一樣：塞車時，這一秒完成的多半是前幾秒送出的請求。
-- 模擬在「流量結束＋使用者逾時」時停止。這時還沒做完的背景工作（佇列裡的訊息、副本套用、使用者放棄後的重試）不會做完，數量記在結果的 `unfinished`：實例上正在跑或排隊的工作、快取等資料庫回覆時保留的工作、線上還在傳的呼叫和回覆、還沒送出的重試、佇列訊息。等下游回覆的工作在每個實例上各算一次。
-- 每 `windowS` 秒輸出一個時間點：每個節點的使用率、排隊長度、命中率、保險絲狀態；每條邊的呼叫數。
-- 延遲百分位數用對數分桶的直方圖，誤差小於 0.5%。
+- Data during warm-up (`warmupS`) is left out of the summary.
+- Utilization, throughput and each component's rps cover only "after warm-up until traffic ends".
+- The measurement window runs from the first full window after warm-up to the last full window before traffic ends. When the duration isn't a whole number of windows, the partial window at the end isn't counted. When the window is too long to fit one full window, it is shortened automatically with a warning.
+- The summary (offered, ok, failed, latency): every request **sent** within the measurement window, followed until it ends (including those that finish after traffic ends).
+- Per time point (per second), successes, failures and latency are counted by **completion** time; offered is counted by send time. This matches a monitoring dashboard: during congestion, most of what completes in a second was sent a few seconds earlier.
+- The simulation stops at "traffic end + user timeout". Background work not yet done by then (messages in queues, replica applies, retries after users gave up) doesn't finish, and its count is recorded in the result's `unfinished`: work running or queued on instances, work held by a cache waiting for a database reply, calls and replies still on edges, retries not yet sent, and queue messages. Work waiting for a downstream reply is counted once per instance.
+- Every `windowS` seconds a time point is recorded: each node's utilization, queue length, hit rate and breaker state; each edge's call count.
+- Latency percentiles use a log-bucketed histogram with an error under 0.5%.
 
-## 6.1 成本和複雜度（學習用，不影響模擬）
+## 6.1 Cost and complexity (for learning; they don't affect the simulation)
 
-- 成本（`src/learn/cost.ts`）是示意價格，接近 2026 年 AWS 的比例，不是報價。照一次執行的平均流量算一整個月（730 小時）。
-  - 機器（API Server、Worker、快取、資料庫、分片資料庫）：每台每小時 = 單價 × (0.5 + 0.5 × 同時處理數 ÷ 預設值)。一半是機器本身，一半跟著大小走：加大同時處理數比加一台便宜，但不是免費。單價：API Server $0.08、Worker $0.08、快取 $0.15、資料庫 $0.25（每台主庫或副本；分片資料庫是分片數 ×（1 + 副本數）台）。
-  - 自動擴充：用這次執行裡平均在服務的台數。
-  - 自訂服務：台數 × 使用者填的每台每小時價格（預設 $0.08）。價格不隨同時處理數變：使用者填的就是整台的價格。
-  - 託管元件：負載平衡器每小時 $0.025 ＋每百萬請求 $0.003；API Gateway 每百萬 $3.5；佇列每百萬 $0.4；CDN 每百萬 $1；DNS 每百萬 $0.4。
-  - 物件儲存：每百萬寫入 $5、讀取 $0.4。送給使用者的流量：每個請求 2 KB，每 GB $0.09。跨區流量：引擎在每條線上數「真的跨兩區」的訊息：送到和呼叫端不同區的實例的每一份（含重試、扇出的每一份、送到別區副本的讀取、failover 後搬到別區的主庫），加上每筆跨區快取複製（同區的快取複製不算）；每筆算 2 KB，每 GB $0.02。資料庫跨區副本的複製流量不算。
-- 複雜度點數（`src/learn/constraints.ts`）代表團隊要建和顧的東西：人少、期限短，上限就低。每個元件 0–5 點（分片資料庫 5、快取／資料庫／佇列 2、其他 1（含自訂服務）、使用者和 DNS 0）；讀副本、自動切換主庫、自動擴充、outlier detection、主動健康檢查、防擊穿、對沖請求、扇出、降級回應、隔艙、自適應限流、重試預算各 1 點；多區域 5 點。
-- 限制條件題目：失敗率、p99、每月成本、複雜度都是門檻；全部達到才過關，分數 = 50 + 50 × (預算 − 成本) ÷ 預算。
+- Cost (`src/learn/cost.ts`) uses illustrative prices close to 2026 AWS ratios, not quotes. It prices a whole month (730 hours) at the run's average traffic.
+  - Machines (API Server, Worker, cache, database, sharded database): per instance per hour = unit price × (0.5 + 0.5 × concurrency ÷ default). Half is the machine itself and half follows its size: raising concurrency is cheaper than adding an instance, but not free. Unit prices: API Server $0.08, Worker $0.08, cache $0.15, database $0.25 (per primary or replica; a sharded database is shards × (1 + replicas) instances).
+  - Autoscaling: uses the average number of instances in service during the run.
+  - Custom service: instances × the user's hourly price per instance ($0.08 by default). The price doesn't change with concurrency: what the user enters is the price of the whole instance.
+  - Managed components: load balancer $0.025 per hour + $0.003 per million requests; API Gateway $3.5 per million; queue $0.4 per million; CDN $1 per million; DNS $0.4 per million.
+  - Object storage: $5 per million writes, $0.4 per million reads. Traffic to users: 2 KB per request, $0.09 per GB. Cross-region traffic: the engine counts, on each edge, the messages that really cross two regions: each copy sent to an instance in a different region from the caller (including retries, each fan-out copy, reads sent to a replica in another region, and a primary moved to another region after failover), plus each cross-region cache replication (same-region cache replication doesn't count); each counts 2 KB at $0.02 per GB. Replication traffic to cross-region database replicas isn't counted.
+- Complexity points (`src/learn/constraints.ts`) stand for what a team has to build and look after: with fewer people and a shorter deadline the limit is lower. Each component is 0–5 points (sharded database 5; cache/database/queue 2; others 1 (including custom services); users and DNS 0); read replicas, automatic primary failover, autoscaling, outlier detection, active health checks, stampede protection, hedged requests, fan-out, fallbacks, bulkheads, adaptive throttling and retry budgets are 1 point each; multiple regions are 5 points.
+- Constraint problems: failure rate, p99, monthly cost and complexity are all thresholds; you pass only when all are met, and the score = 50 + 50 × (budget − cost) ÷ budget.
 
-## 7. 和排隊理論對照
+## 7. Comparison with queueing theory
 
-每個站會附一列理論值：用實際的到達率、平均佔用時間和它的變異，套 M/G/c 近似（Erlang C 加上 Allen–Cunneen 修正）。
+Each station gets a row of theoretical values: from the actual arrival rate, mean holding time and its variance, using the M/G/c approximation (Erlang C with the Allen–Cunneen correction).
 
-- 單一 M/M/1、M/M/c、M/D/1 站，模擬結果和公式的差距在幾個百分點內（見 `tests/queueing.test.ts`）。
-- 負載平衡器分配得比隨機平均，實際排隊會比理論少。
-- 有請求因排隊滿被拒時，理論值（假設排隊無上限）只供參考。
+- For a single M/M/1, M/M/c or M/D/1 station, the simulation and the formula are within a few percent of each other (see `tests/queueing.test.ts`).
+- A load balancer spreads load more evenly than random, so real queueing is lower than the theory.
+- When requests are rejected because the queue is full, the theoretical values (which assume an unlimited queue) are only a reference.
 
-## 8. 刻意沒做的事
+## 8. Deliberately left out
 
-- 沒有封包、頻寬；網路只是固定延遲（加上元件的分佈）。TCP 只算建立連線的時間（`connectMs`），不算壅塞控制。
-- 沒有記憶體、CPU 核心數；GC 只用情境的 `pause` 事件表示；「槽」就是容量。
-- 快取沒有記憶體大小，只算 key 數。
-- 資料庫的鎖只有列鎖（同一個 key 的寫入排隊）：沒有死鎖、表鎖、讀鎖、交易重試或衝突中止。副本恢復後不補資料。split brain 只計數分歧的寫入，不合併。
-- 故障是立刻發生、立刻恢復。上游多久才發現，要看設定：負載平衡器的主動健康檢查、outlier detection 和 DNS 的偵測時間都有延遲；沒開這些的節點，上游要靠逾時和錯誤才知道。自動擴充只看忙碌程度，不看排隊長度或延遲；開機依賴只在開機時呼叫一次，上線後不再檢查。部署新版本之後才由自動擴充開的實例，如果它的那一列還沒被換過，就是舊版本；`crash` 版本在還沒開的實例上，開機後不會當掉。快取故障後恢復時是空的（冷快取）；故障當下正在讀穿或寫穿的請求算失敗。
+- No packets or bandwidth; the network is just a fixed latency (plus the components' distributions). TCP counts only connection setup time (`connectMs`), not congestion control.
+- No memory or CPU core counts; GC is represented only by the scenario's `pause` event; "slots" are the capacity.
+- Caches have no memory size; only the key count matters.
+- Database locks are only row locks (writes to the same key queue): no deadlocks, table locks, read locks, transaction retries or conflict aborts. Replicas don't catch up after recovering. Split brain only counts divergent writes and doesn't merge them.
+- Failures happen and recover instantly. How long it takes upstream to notice depends on the settings: the load balancer's active health checks, outlier detection and DNS detection all have delays; for nodes without these, upstream learns only from timeouts and errors. Autoscaling looks only at how busy instances are, not at queue length or latency; boot dependencies are called once at boot and not checked after going into service. An instance started by autoscaling after a new version deploy is the old version if its row hasn't been replaced yet; a `crash` version on an instance not yet started doesn't crash after it boots. A cache comes back empty after a failure (a cold cache); requests reading or writing through it at the moment of failure count as failures.

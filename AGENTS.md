@@ -1,143 +1,129 @@
 # AGENTS.md
 
-給要改 loadsketch 的 agent 和人。先讀「規則」，再看你要做的事在哪一節。English summary at the end.
+For agents and people who change loadsketch. Read "Rules" first, then find the section for what you are doing.
 
-## 共用規則（alfred-status，只給 Min 自己的 session）
+## Shared rules (alfred-status, only for Min's own sessions)
 
-如果你是替 Min（minchenlee）在他的 Claude project 裡工作的 agent，開工前先讀他的私人 repo `minchenlee/alfred-status` 裡的 `AGENT-RULES-PROJECTS.md`：說「做完了」要附證據、審查最多 3 輪、要 Min 親口同意的硬停點、恢復檔、怎麼問 Min。這份文件的規則比較嚴格時照這份。這個 session 讀不到 alfred-status 時，跟 Min 說這個 project 還沒連 alfred-status，再照這份文件做事。
+If you are an agent working for Min (minchenlee) in their Claude project, read `AGENT-RULES-PROJECTS.md` in their private repo `minchenlee/alfred-status` before you start: evidence when you say "done", at most 3 review rounds, hard stops that need Min's own yes, the resume file, and how to ask Min. Where that file is stricter than this one, follow it. If this session cannot read alfred-status, tell Min the project is not connected to alfred-status yet, then work from this file.
 
-其他人：那個 repo 是私人的，改這個 repo 不需要它。略過這一節，不要搜尋那個 repo，也不要申請存取。Everyone else: that repo is private and not needed here; skip this section and don't search for it or ask for access.
+Everyone else: that repo is private and not needed to change this one. Skip this section, and don't search for that repo or ask for access.
 
-`scripts/check-agents-md.ts` 會檢查這份文件：每個路徑都存在、每個「檔案＋名稱」都在那個檔案裡找得到、每個指令都能執行。改了程式碼裡的名稱，要一起改這裡。
+`scripts/check-agents-md.ts` checks this file: every path exists, every "file + name" is found in that file, and every command runs. When you rename something in the code, change it here too.
 
-## 結構
+## Structure
 
-- `src/schema/`：設計檔和情境檔的格式（zod）、元件種類（`kinds.ts`）、設計檢查。不依賴瀏覽器。
-- `src/engine/`：離散事件模擬。`sim.ts` 的 `Simulation` 是全部元件的行為；`scale.ts` 把大流量縮成 1/k 來跑；`theory.ts` 是排隊理論的對照；`limit.ts` 是找上限（任何設計＋情境＋達標條件：`simulatePeak()` 跑一步（`loadUtilization()` 算每個元件在有流量那一段的使用率，不含排空）、`findLimitOf()` 搜尋、`assumptionsOf()` 從設計的 `source` 讀估計值；CLI 的 `import terraform --find-limit` 也用它）。不依賴瀏覽器。
-- `src/core/index.ts`：給瀏覽器以外的程式（CLI、之後的 IaC 匯入）用的入口，轉出 schema、engine 和 `costOf`。不能碰到 `src/app/`、React、DOM，learn 只能用 `cost.ts`（`tests/boundary.test.ts` 沿 import 往下查）。
-- `src/schema/aiGuide.ts`：給 AI 讀的格式說明（英文），從 `KINDS`、`EDGE_PARAMS` 和英文翻譯產生。`npm run ai-guide`（`scripts/ai-guide.ts` 的 `aiGuideFiles()`）寫：完整說明 `aiGuide()` 到 `public/llms-full.txt`，短索引 `llmsIndex()` 到 `public/llms.txt`，Agent Skill 的 `skillMd()` 和 `referenceMd()` 到 `skills/loadsketch/`、`public/skills/loadsketch/`，以及 `public/skills/loadsketch.zip`（`scripts/zip.ts`，不壓縮、固定時間）；貼上設計的對話框（`src/app/components/PasteDesign.tsx`）用 `aiPrompt()` 複製給 AI 的提示。
-- `src/learn/`：課程、值班題、限制題、需求題、成本、診斷。讀模擬結果，不改引擎。
-- `src/site/main.tsx`：介紹頁（網址 `/`）。模擬器在 `/app/`（`app/index.html`）；介紹頁上會動的畫面是 iframe 裡的模擬器，用 `?embed=1`（`src/app/App.tsx` 的 `EMBED`）。
-- `src/course/main.tsx`：課程頁（網址 `/learn/`，`learn/index.html`）。左邊一步一頁（`src/course/steps.ts` 的 `pagesOf()`：課的 `stepsOf()` 加最後一頁；`ctxOf()` 決定這一頁的範例和情境），右邊是 iframe 裡的模擬器（`?embed=1&course=1`）；模擬器每次執行完用 postMessage 把結果傳給課程頁（`src/app/courseBridge.ts` 的 `useCourseBridge()`，也收「執行」、猜測和 `try` 步驟的 patch），猜題答案和挑戰判定都讀這次執行。目錄在 `src/course/catalog.ts`：單元用 `src/learn/course.ts` 的 `UNITS`，課用 `COURSE_BY_ID`；課綱裡還沒有檔的課顯示「即將推出」。進度存在 localStorage（`src/course/progress.ts` 的 `PROGRESS_KEY`，讀寫都包 try/catch）。
-- `src/app/`：React 介面。狀態在 `store.ts`（zustand）；模擬在 Web Worker 跑（`src/worker/sim.worker.ts`）。
-- `cli/loadsketch.ts`：命令列（run、validate、fmt、schema、import），用 schema、engine 和 `src/import/`。
-- `src/import/terraform/`：Terraform plan JSON 轉成設計檔（`plan.ts` 解析、`graph.ts` 資源圖、`rules.ts` 對應規則、`fill.ts` 補值（`instances.ts` 機型表、`answers.ts` 答案檔）、`checks.ts` 靜態檢查、`index.ts` 組裝）。報告文字在 `src/i18n/importReport.ts`。匯入的設計檔在 node 和 edge 帶選填的 `source`；手寫的設計檔不會有。只回傳訊息 id；文字在 `src/i18n/importMessages.ts`。fixture 在 `tests/import/fixtures/`。
-- `examples/designs/`、`examples/scenarios/`：範例（JSON）。新增範例就是新增檔案。
-- `docs/model.md`：模擬模型的說明（中文）。
+- `src/schema/`: the design and scenario formats (zod), the component kinds (`kinds.ts`) and the design checks. No browser dependency.
+- `src/engine/`: the discrete-event simulation. `Simulation` in `sim.ts` holds every component's behaviour; `scale.ts` runs heavy traffic scaled down by 1/k; `theory.ts` is the queueing-theory comparison; `limit.ts` is find limit (any design + scenario + target: `simulatePeak()` runs one step (`loadUtilization()` computes each component's utilization over the part with traffic, without the drain), `findLimitOf()` searches, `assumptionsOf()` reads estimates from the design's `source`; the CLI's `import terraform --find-limit` uses it too). No browser dependency.
+- `src/core/index.ts`: the entry point for programs outside the browser (the CLI, later IaC imports). It re-exports the schema, the engine and `costOf`. It must not reach `src/app/`, React or the DOM, and from learn it may only use `cost.ts` (`tests/boundary.test.ts` follows the imports down).
+- `src/schema/aiGuide.ts`: the format guide for AI to read (English), generated from `KINDS`, `EDGE_PARAMS` and the English strings. `npm run ai-guide` (`aiGuideFiles()` in `scripts/ai-guide.ts`) writes the full guide `aiGuide()` to `public/llms-full.txt`, the short index `llmsIndex()` to `public/llms.txt`, the Agent Skill's `skillMd()` and `referenceMd()` to `skills/loadsketch/` and `public/skills/loadsketch/`, and `public/skills/loadsketch.zip` (`scripts/zip.ts`, stored without compression and with a fixed time); the paste-design dialog (`src/app/components/PasteDesign.tsx`) copies the prompt for an AI from `aiPrompt()`.
+- `src/learn/`: lessons, on-call drills, constraint problems, brief problems, cost and diagnosis. It reads simulation results and does not change the engine.
+- `src/site/main.tsx`: the intro page (URL `/`). The simulator is at `/app/` (`app/index.html`); the moving picture on the intro page is the simulator in an iframe, with `?embed=1` (`EMBED` in `src/app/App.tsx`).
+- `src/course/main.tsx`: the course page (URL `/learn/`, `learn/index.html`). On the left, one step per page (`pagesOf()` in `src/course/steps.ts`: the lesson's `stepsOf()` plus a last page; `ctxOf()` picks the page's example and scenario); on the right, the simulator in an iframe (`?embed=1&course=1`). After every run the simulator posts the result to the course page (`useCourseBridge()` in `src/app/courseBridge.ts`, which also takes "run", guesses and the patches of `try` steps), and guess answers and challenge verdicts read that run. The table of contents is in `src/course/catalog.ts`: units come from `UNITS` in `src/learn/course.ts`, lessons from `COURSE_BY_ID`; a lesson in the outline that has no file yet shows "coming soon". Progress is kept in localStorage (`PROGRESS_KEY` in `src/course/progress.ts`; reads and writes are wrapped in try/catch).
+- `src/app/`: the React UI. State is in `store.ts` (zustand); the simulation runs in a Web Worker (`src/worker/sim.worker.ts`).
+- `cli/loadsketch.ts`: the command line (run, validate, fmt, schema, import), using the schema, the engine and `src/import/`.
+- `src/import/terraform/`: Terraform plan JSON to a design file (`plan.ts` parses, `graph.ts` builds the resource graph, `rules.ts` maps resources, `fill.ts` fills in values (`instances.ts` is the instance type table, `answers.ts` the answers file), `checks.ts` runs static checks, `index.ts` puts it together). The report text is in `src/i18n/importReport.ts`. An imported design file carries an optional `source` on nodes and edges; a hand-written one has none. Only message ids are returned; the text is in `src/i18n/importMessages.ts`. Fixtures are in `tests/import/fixtures/`.
+- `examples/designs/`, `examples/scenarios/`: the examples (JSON). Adding an example means adding a file.
+- `docs/model.md`: how the simulation model works.
 - `docs/performance.md`: what keeps a run fast (event lanes, cancelled timeouts, load balancer target lists, the copy that runs ahead for "Skip to end"). Read it before you change a hot path in `src/engine/sim.ts`.
-- `docs/design-system.md`：介面的外觀和動態規則（token、玻璃、彈性動畫、畫布卡片、頂端列）。
+- `docs/design-system.md`: the look and motion rules of the UI (tokens, glass, spring motion, canvas cards, the top bar).
 
-## 指令
+## Commands
 
 ```sh
-npm run test:quick          # 約 10 秒：快的單元測試＋i18n 檢查。每次改完先跑這個
-npm run test:slow           # 慢的單元測試（含 golden）
+npm run test:quick          # about 10 s: the fast unit tests + the i18n check. Run this after every change
+npm run test:slow           # the slow unit tests (including golden)
 npx vitest run tests/golden.test.ts
 UPDATE_GOLDEN=1 npx vitest run tests/golden.test.ts
 npm run i18n:check
 node scripts/i18n-extract.ts
 npm run typecheck
-npx playwright test         # e2e，約 3 分鐘
-npm run schema              # 格式改了以後，重新產生 schema/*.json
-npm run ai-guide            # 元件、參數或它們的英文改了以後，重新產生 llms.txt、llms-full.txt、SKILL.md、reference.md 和 zip（tests/ai-guide.test.ts 會檢查）
+npx playwright test         # e2e, about 3 minutes
+npm run schema              # after a format change, regenerate schema/*.json
+npm run ai-guide            # after a change to components, parameters or their English, regenerate llms.txt, llms-full.txt, SKILL.md, reference.md and the zip (tests/ai-guide.test.ts checks)
 npm run loadsketch -- run examples/designs/three-tier.json --json
-npm run loadsketch -- import terraform tests/import/fixtures/ecs-rds.plan.json --out /tmp/x.json   # 加 --answers <檔> 套答案檔；--report <檔.md> 寫報告；--strict 有確定的 high 就回傳 1
+npm run loadsketch -- import terraform tests/import/fixtures/ecs-rds.plan.json --out /tmp/x.json   # --answers <file> applies an answers file; --report <file.md> writes a report; --strict returns 1 on a certain high
 node scripts/check-agents-md.ts
 ```
 
-## 規則
+## Rules
 
-1. **修前要失敗。** 修 bug 或改引擎行為時，先寫一個在修改前會失敗的測試，確認它失敗，再改程式碼。
-2. **golden 測試。** `tests/golden.test.ts` 用固定 seed 跑每個範例，記下結果的雜湊（`tests/golden.json`）。只改結構、不改行為時，雜湊必須完全一樣。有意改變行為時，用 `UPDATE_GOLDEN=1` 更新，並在 commit 訊息寫原因。
-3. **i18n。** 英文是原文，也是訊息 id：介面文字寫成英文，`t('…')` 立刻翻譯，`tx('…')` 只標記、顯示時才翻譯。範例和練習題的 JSON 也只寫英文。改完跑 `node scripts/i18n-extract.ts`，它把新的 id 加進 `src/i18n/zh-TW.ts`（值是空字串）；會中文就補上繁中，不會就留空。`npm run i18n:check` 會列出缺中文的訊息但不失敗；中英文引數不一致或 `zh-TW.ts` 過時才失敗。main 每晚跑 `npm run i18n:strict`，缺中文就失敗。同一句英文要有兩種中文時，第二個 id 加語境標記（`Off@@not-used`）；`t()` 顯示前會去掉 `@@` 之後的字（只對 `zh-TW.ts` 裡有的 id；使用者自己的文字含 `@@` 照原樣顯示）。改了一句英文，它的中文要跟著搬：抽取器會印出最像的舊 id 和它的中文。
+1. **Fail before the fix.** When you fix a bug or change engine behaviour, first write a test that fails before the change, see it fail, then change the code.
+2. **Golden tests.** `tests/golden.test.ts` runs every example with a fixed seed and records a hash of the result (`tests/golden.json`). When you change only structure and not behaviour, the hashes must stay exactly the same. When you mean to change behaviour, update them with `UPDATE_GOLDEN=1` and give the reason in the commit message.
+3. **i18n.** English is the source text and also the message id: write UI text in English; `t('…')` translates at once, `tx('…')` only marks and translates when shown. Example and practice JSON is English only too. After a change, run `node scripts/i18n-extract.ts`; it adds new ids to `src/i18n/zh-TW.ts` (with an empty string as the value). If you know Chinese, fill in Traditional Chinese; if not, leave it empty. `npm run i18n:check` lists messages without Chinese but does not fail; it fails only when Chinese and English arguments differ or `zh-TW.ts` is out of date. main runs `npm run i18n:strict` every night, which fails on missing Chinese. When one English sentence needs two Chinese versions, the second id gets a context marker (`Off@@not-used`); `t()` drops the text after `@@` before it shows it (only for ids in `zh-TW.ts`; a user's own text with `@@` is shown as is). When you change an English sentence, move its Chinese along: the extractor prints the closest old id and its Chinese.
    **Loading.** A browser fetches `src/i18n/zh-TW.ts` only when Chinese is chosen (`loadLang()` in `src/i18n/index.ts`, `whenLoaded()` in `src/i18n/page.ts`; a page starts from `pageLang` in `src/i18n/boot.ts`, which waits for it). Never import `src/i18n/zh-TW.ts` from `src/`, or every page and worker carries it (`tests/i18n-lazy.test.ts`). The extractor also writes `src/i18n/built-in.ts`: the ids with a context and the Chinese scenario names, needed before the catalog is there.
-4. **不用 HTML `<select>` 和 `<input type="number">`。** 用 `src/app/components/Select.tsx` 的 `Select` 和 `NumberField`。`tests/conventions.test.ts` 掃整個 `src/` 檢查；e2e 另外測鍵盤操作（`e2e/app.spec.ts` 的 "dropdowns are our own menus"）。
-5. **速度預算看 CPU 時間。** 測試要檢查「跑得夠快」時，用 `tests/helpers.ts` 的 `cpuMs()`，不要用牆上時間：機器忙的時候牆上時間會變長。`tests/conventions.test.ts` 擋測試裡的 `performance.now()`（等候用的逾時 deadline 不算預算，可以用 `Date.now()`）。
-6. **格式只加不改。** `loadsketch/design@1` 只加選填欄位，不改已有欄位的意思；舊的設計檔和分享連結要能打開。格式改了要跑 `npm run schema`（`tests/format.test.ts` 會檢查 `schema/` 有沒有更新）。
-7. **改 UI 先讀 `docs/design-system.md`。** 玻璃只給浮在別的內容上面的東西；彈性曲線只用在 `transform`；資料（數字、圖表、請求的點）不加裝飾動畫；連線和箭頭是灰色；類別色光暈保持很淡；每個新動畫都要在 `prefers-reduced-motion` 時關閉。改了這些規則，要一起改那份文件。
-8. **合併流程。** 不要直接 push 到 main，main 有 GitHub ruleset 擋、沒有例外。一律開 PR，等 CI 的 `check` 和 `e2e` 兩個 job 通過後再用 squash 合併。Workers Builds 在 PR branch 上失敗是常態，不擋合併。
+4. **No HTML `<select>` or `<input type="number">`.** Use `Select` and `NumberField` from `src/app/components/Select.tsx`. `tests/conventions.test.ts` scans all of `src/`; e2e also tests the keyboard (`e2e/app.spec.ts`, "dropdowns are our own menus").
+5. **Speed budgets use CPU time.** When a test checks "fast enough", use `cpuMs()` from `tests/helpers.ts`, not wall time: wall time grows when the machine is busy. `tests/conventions.test.ts` blocks `performance.now()` in tests (a timeout deadline for waiting is not a budget and may use `Date.now()`).
+6. **The format only grows.** `loadsketch/design@1` only gains optional fields and never changes what an existing field means; old design files and share links must still open. After a format change, run `npm run schema` (`tests/format.test.ts` checks that `schema/` is up to date).
+7. **Read `docs/design-system.md` before a UI change.** Glass only for things that float over other content; the spring curve only on `transform`; no decorative motion on data (numbers, charts, request dots); edges and arrows are grey; the category glow stays faint; every new animation is off under `prefers-reduced-motion`. When you change these rules, change that file too.
+8. **Merge flow.** Never push directly to main: a GitHub ruleset blocks it, with no exceptions. Always open a PR, and squash-merge only after both CI jobs, `check` and `e2e`, pass. Workers Builds failing on a PR branch is normal and does not block a merge.
 
-## 新增一種元件：要改的檔案
+## Adding a component kind: files to change
 
-照順序改。漏改時，括號裡的測試會失敗。
+Change them in this order. If you miss one, the test in brackets fails.
 
-1. `src/schema/kinds.ts` 的 `KINDS`：加一項。`station`（有實例、槽和排隊）和 `routing`（`one`／`plan`／`leaf`／`queue`）決定引擎走哪條共用路徑；`params` 用 `ParamSpec`，Inspector 的欄位由它自動產生。`label`、`summary`、參數的 `label`、`help` 是英文訊息 id。資料儲存類的元件（cache 讀穿到它、扇出寫入每一份）也加進同一個檔的 `STORE_KINDS`；設計檢查、引擎和畫布都用這一份。
-2. `src/schema/design.ts`：
-   - `nodeSchemas`：只有這種元件才有的頂層欄位（例如 `replicaRegion`）。
-   - `PAUSABLE`（能收 `pause` 事件）：屬於這類就加進去。
-   - `checkDesign()` 裡有依種類的檢查；需要就加。
-3. `src/engine/sim.ts`：
-   - `handle()` 的 `switch (n.kind)`：請求到達時走哪條路（轉送、平衡、排隊）。
-   - `runJob()` 的 `switch (n.kind)`：一個工作在實例上要做多久；`onWorkDone` 的 `switch (n.kind)`：做完以後的下一步。
-   - `buildPlan()`：`routing: 'plan'` 的元件怎麼決定要呼叫哪些下游。
-4. `src/engine/scale.ts`：`ROLLOUT_KINDS`（能部署新版本）；`nodeMaxK()` 決定這種元件最多能縮幾倍。
-5. `src/learn/cost.ts`：`MACHINE`（按台計價）或 `MANAGED`（託管，按請求計價），擇一。
-6. `src/learn/constraints.ts` 的 `KIND_POINTS`：複雜度點數。
-7. `src/app/paramLayout.ts` 的 `GROUPS`：每個參數都要分組（`tests/params-ui.test.ts` 會檢查沒有參數落在「其他」）。
-8. `src/app/ui.ts` 的 `ICONS`：`src/schema/kinds.ts` 的 `KINDS` 用到的 lucide 圖示名稱要在這裡。
-9. `src/app/components/ComponentNode.tsx` 的 `paramSummary()`：畫布卡片上的一行摘要。
-10. `src/i18n/zh-TW.ts`：跑 `node scripts/i18n-extract.ts` 後補繁中（不會中文可以留空）。補完再跑 `npm run ai-guide`（`tests/ai-guide.test.ts` 會檢查 `npm run ai-guide` 產生的每個檔案）。
-11. 測試：在 `tests/components.test.ts` 加行為測試；加一個範例到 `examples/designs/`（`tests/examples.test.ts` 會要求它有分類：`src/app/examples.ts` 的 `CATEGORIES`），再跑 `UPDATE_GOLDEN=1 npx vitest run tests/golden.test.ts`。
-12. 格式改了：`npm run schema`。
+1. `KINDS` in `src/schema/kinds.ts`: add an entry. `station` (has instances, slots and a queue) and `routing` (`one`/`plan`/`leaf`/`queue`) decide which shared path the engine takes; `params` uses `ParamSpec`, and the Inspector's fields are generated from it. `label`, `summary`, and each parameter's `label` and `help` are English message ids. A data store kind (a cache reads through to it, a fan-out writes every copy) also goes into `STORE_KINDS` in the same file; the design checks, the engine and the canvas all use that one list.
+2. `src/schema/design.ts`:
+   - `nodeSchemas`: top-level fields only this kind has (for example `replicaRegion`).
+   - `PAUSABLE` (can take a `pause` event): add it if it is one.
+   - `checkDesign()` has per-kind checks; add one if needed.
+3. `src/engine/sim.ts`:
+   - The `switch (n.kind)` in `handle()`: which path a request takes when it arrives (forward, balance, queue).
+   - The `switch (n.kind)` in `runJob()`: how long a job takes on an instance; the `switch (n.kind)` in `onWorkDone`: what happens next when it is done.
+   - `buildPlan()`: how a `routing: 'plan'` component decides which downstreams to call.
+4. `src/engine/scale.ts`: `ROLLOUT_KINDS` (can deploy a new version); `nodeMaxK()` decides how far this kind can be scaled down.
+5. `src/learn/cost.ts`: `MACHINE` (priced per machine) or `MANAGED` (managed, priced per request), one of the two.
+6. `KIND_POINTS` in `src/learn/constraints.ts`: complexity points.
+7. `GROUPS` in `src/app/paramLayout.ts`: every parameter needs a group (`tests/params-ui.test.ts` checks that no parameter falls into "Other").
+8. `ICONS` in `src/app/ui.ts`: the lucide icon names that `KINDS` in `src/schema/kinds.ts` uses must be here.
+9. `paramSummary()` in `src/app/components/ComponentNode.tsx`: the one-line summary on the canvas card.
+10. `src/i18n/zh-TW.ts`: run `node scripts/i18n-extract.ts`, then fill in Traditional Chinese (you may leave it empty if you don't know Chinese). Then run `npm run ai-guide` (`tests/ai-guide.test.ts` checks every file that `npm run ai-guide` generates).
+11. Tests: add behaviour tests to `tests/components.test.ts`; add an example to `examples/designs/` (`tests/examples.test.ts` requires it to have a category: `CATEGORIES` in `src/app/examples.ts`), then run `UPDATE_GOLDEN=1 npx vitest run tests/golden.test.ts`.
+12. If the format changed: `npm run schema`.
 
-## 改既有行為：在哪裡
+## Changing existing behaviour: where
 
-都在 `src/engine/sim.ts`。用名稱搜尋，不要用行號（行號會變）。
+All of it is in `src/engine/sim.ts`. Search by name, not by line number (line numbers change).
 
-- **請求怎麼流**：`send()` 產生請求 → `callEdge()` 走一條線（逾時、重試、backoff、預算、扇出）→ `handle()` 依元件種類分派 → `balance()` 選實例 → `submit()` 排隊 → `runJob()` 開始做 → `onWorkDone` 做完 → `finishJob()` 記結果。
-- **重試、逾時、重試預算、hedging**：`callEdge()`、`tryCall()`、`settleAttempt()`；扇出和 quorum：`scatter()`、`fanoutTargets()`。
-- **熔斷器**：`breaker()`。
-- **限流和 client 端 throttling**：`limit()`、`thrBucket()`。
-- **快取**（cache-aside、讀穿、lease、coalescing、TTL）：`cacheOp()`、`cachePut()`；跨區複製：`cacheReplicate()`。
-- **資料庫**：複製和讀到舊資料：`replicate()`；failover：`scheduleFailover()`、`promote()`；網路分區：`schedulePartition()`；列鎖：`unlock()`。
-- **佇列和 worker**（至少一次、DLQ、FIFO 分組、過期）：`enqueue()`、`dispatch()`、`deliver()`、`reappear()`、`msgExpired()`。
-- **outbox 和 dual write**：`dualWriteSteps()`、`relay()`。
-- **自動擴充**：`scheduleScale()`、`scaleNow()`、`bootUp()`；開機依賴和控制面：`control()`。
-- **health check 和 outlier detection**：`scheduleHealthChecks()`、`probe()`、`outlierNote()`。
-- **情境事件**（down、slow、spike、shift、rollout…）：`scheduleEvents()`、`scheduleShift()`、`scheduleRollout()`。
-- **DNS**：`scheduleDnsChecks()`、`dnsPick()`。
-- **結果和瓶頸說明**：`resultRaw()`、`why()`、`explain()`。
+- **How a request flows**: `send()` creates a request → `callEdge()` walks one edge (timeout, retry, backoff, budget, fan-out) → `handle()` dispatches by component kind → `balance()` picks an instance → `submit()` queues → `runJob()` starts the work → `onWorkDone` finishes it → `finishJob()` records the result.
+- **Retries, timeouts, retry budgets, hedging**: `callEdge()`, `tryCall()`, `settleAttempt()`; fan-out and quorum: `scatter()`, `fanoutTargets()`.
+- **Circuit breaker**: `breaker()`.
+- **Rate limits and client-side throttling**: `limit()`, `thrBucket()`.
+- **Cache** (cache-aside, read-through, lease, coalescing, TTL): `cacheOp()`, `cachePut()`; cross-region replication: `cacheReplicate()`.
+- **Database**: replication and stale reads: `replicate()`; failover: `scheduleFailover()`, `promote()`; network partition: `schedulePartition()`; row locks: `unlock()`.
+- **Queues and workers** (at-least-once, DLQ, FIFO groups, expiry): `enqueue()`, `dispatch()`, `deliver()`, `reappear()`, `msgExpired()`.
+- **Outbox and dual write**: `dualWriteSteps()`, `relay()`.
+- **Autoscaling**: `scheduleScale()`, `scaleNow()`, `bootUp()`; boot dependencies and the control plane: `control()`.
+- **Health checks and outlier detection**: `scheduleHealthChecks()`, `probe()`, `outlierNote()`.
+- **Scenario events** (down, slow, spike, shift, rollout…): `scheduleEvents()`, `scheduleShift()`, `scheduleRollout()`.
+- **DNS**: `scheduleDnsChecks()`, `dnsPick()`.
+- **Results and bottleneck explanations**: `resultRaw()`, `why()`, `explain()`.
 - **Text in a result** (timeline, bottleneck, default names, roles): write `msg('…', { … })` or `phrase([…])` (`src/engine/text.ts`), never a translated sentence: the worker has no language. `say()` and `sayResult()` in `src/i18n/say.ts` put it into words on the page and in the CLI. A count of requests or writes inside a text is multiplied by `scalePlan.k` where the text is made.
-- 排隊理論的對照：`src/engine/theory.ts` 的 `mgc()`、`erlangC()`。
+- The queueing-theory comparison: `mgc()` and `erlangC()` in `src/engine/theory.ts`.
 
-改完：先 `npm run test:quick`，再 `npx vitest run tests/golden.test.ts`。只有你想改的那些範例雜湊變了，才是對的。
+After a change: first `npm run test:quick`, then `npx vitest run tests/golden.test.ts`. It is right only if the hashes changed for exactly the examples you meant to change.
 
-## 新增其他東西
+## Adding other things
 
-- **範例**：在 `examples/designs/` 加 JSON，在 `src/app/examples.ts` 的 `CATEGORIES` 放進一個分類；要搭配特定情境時，加到 `src/app/exampleScenarios.ts` 的 `EXAMPLE_SCENARIO`。
-- **情境**：在 `examples/scenarios/` 加 JSON。適用任何設計的，加到 `src/app/store.ts` 的 `GENERAL_SCENARIOS`。
-- **情境事件種類**：`src/schema/design.ts` 的 `ScenarioEvent`（zod union），`src/engine/sim.ts` 的 `scheduleEvents()`，情境編輯器 `src/app/scenarioEdit.ts`。
-- **頂端列**：`src/app/components/TopBar.tsx`。新動作預設放進檔案選單或更多選單（`src/app/components/Menu.tsx` 的 `Menu`），不加新的文字按鈕。例外（使用者要求的）：GitHub 圖示按鈕（只有圖示，在面板按鈕和「更多」之間；手機放進「更多」選單；embed 不顯示）；「課程」連結（在「範例」「練習」之後，連到 `/learn/`、同一分頁；手機放進「更多」選單；embed 不顯示，課程頁的 iframe 也是 embed）。repo 網址只寫在 `src/repo.ts` 的 `REPO`。
-- **畫布的動態**（進場、拖曳傾斜、換範例時的飛行）：`src/app/motion.ts` 和 `src/app/components/Canvas.tsx`。對話框的關閉動畫：`src/app/modal.ts` 的 `useExit()`。面板開關：`src/app/components/Slide.tsx` 的 `Slide`。
-- **手機版面（940px 以下，和橫放的手機）**：`src/app/phone.ts`、`src/app/components/Phone.tsx`（底部分頁和抽屜）；規則在 `docs/design-system.md` 第 8 節。
-- **搜尋引擎看的內容**（不跑 JavaScript 也看得到）：`src/seo/plugin.ts` 的 `seo()`（Vite 外掛，`vite build` 和 dev server 都跑）產生 `sitemap.xml`、在 `/` 和 `/learn/` 的 `<div id="root">` 放靜態文字，並寫出每課一頁 `/learn/<檔名>/index.html`（`src/seo/pages.ts` 的 `lessonPage()`：title、description、canonical、og、JSON-LD 換成那一課）。文字是英文，來自 `src/seo/data.ts` 的 `seoData()`（每課第一頁和 `learn`）。網址用課程檔名（`src/learn/course.ts` 的 `COURSE_SLUG`）；改檔名會改網址，`tests/seo.test.ts` 列著全部 34 個。`robots.txt` 在 `public/`；三個入口頁的 canonical 和 JSON-LD 直接寫在各自的 HTML。靜態文字的樣式是 `src/app/index.css` 的 `.seo-static`。
-- **課程頁**（網址 `/learn/`）：`src/course/main.tsx`，模擬器是 iframe（`src/app/courseBridge.ts`）。每課的網址是 `/learn/3-1-retry-storm/`；舊的 `?lesson=3.1` 照樣能開，打開後換成新網址（`src/course/route.ts` 的 `lessonOf()`、`lessonHref()`）。連到模擬器和介紹頁的路徑從課程資料夾算（`courseRoot()`），不從目前網址算。頁面對框架和執行的狀態（換框、ready、running、paused、done、框架載入別的設計、換頁、猜題送出）全部走 `src/course/runState.ts` 的 `runStep()`，狀態表在那個檔案開頭；改行為先改表和 `tests/course-run-state.test.ts`。課文的選填欄位（`Look`、`show`、`title`、`key`、`calc`、`learn`、`learnAt`、`recap`）定義在 `src/learn/lesson.ts`；頁面怎麼用它們是 `src/course/steps.ts` 的純函式（`lookOf()`、`patchFocus()`、`opensCharts()`、`nextTitle()`、`learnTicks()`）。run 或 try 跑完顯示的數字在 `src/course/measures.ts` 的 `MEASURES`（帶參數的 key 用 `measureOf()`）。框架和課程頁之間的訊息（`ToCourse`、`FromCourse`）都在 `src/app/courseBridge.ts`。
-- **右側面板的分頁**：`src/app/components/Inspector.tsx`（分頁清單和 `Tab` 型別）；元件從 `useApp` 讀狀態。
-- **找上限**（網頁）：流量用目前情境的設定、不含事件，達標條件同 CLI 預設，k>1 時列進假設。開始前檢查設計和情境，有問題就列出、不搜尋；沒有問題就一定把搜尋跑完，沒有一步失敗也沒有工作站收到請求時才說找不到上限。搜尋時面板開在畫布旁（先收起右側面板），每一步在畫布頂端顯示進度並依使用率幫卡片上色，結束時標出最先倒的元件。編輯設計或執行模擬會取消搜尋並清掉標記（新的搜尋或「清除」也會清掉），結果不存成版本，取消或關閉就結束。檔案位置與實作細節見 `docs/find-limit.md`。
+- **Examples**: add JSON to `examples/designs/` and put it in a category in `CATEGORIES` in `src/app/examples.ts`; to pair it with a specific scenario, add it to `EXAMPLE_SCENARIO` in `src/app/exampleScenarios.ts`.
+- **Scenarios**: add JSON to `examples/scenarios/`. One that fits any design also goes into `GENERAL_SCENARIOS` in `src/app/store.ts`.
+- **Scenario event kinds**: `ScenarioEvent` in `src/schema/design.ts` (a zod union), `scheduleEvents()` in `src/engine/sim.ts`, and the scenario editor `src/app/scenarioEdit.ts`.
+- **Top bar**: `src/app/components/TopBar.tsx`. A new action goes into the File menu or the More menu by default (`Menu` in `src/app/components/Menu.tsx`); don't add a new text button. Exceptions (asked for by the user): the GitHub icon button (icon only, between the panel buttons and "More"; in the "More" menu on phones; hidden in embed), and the "Course" link (after "Examples" and "Practice", links to `/learn/` in the same tab; in the "More" menu on phones; hidden in embed, and the course page's iframe is an embed too). The repo URL is written only in `REPO` in `src/repo.ts`.
+- **Canvas motion** (entrance, drag tilt, the flight when switching examples): `src/app/motion.ts` and `src/app/components/Canvas.tsx`. The dialog close animation: `useExit()` in `src/app/modal.ts`. Panels opening and closing: `Slide` in `src/app/components/Slide.tsx`.
+- **Phone layout (940px and below, and phones on their side)**: `src/app/phone.ts`, `src/app/components/Phone.tsx` (the bottom tabs and the drawer); the rules are in section 8 of `docs/design-system.md`.
+- **What search engines see** (visible without running JavaScript): `seo()` in `src/seo/plugin.ts` (a Vite plugin that runs in both `vite build` and the dev server) generates `sitemap.xml`, puts static text in the `<div id="root">` of `/` and `/learn/`, and writes one page per lesson at `/learn/<file name>/index.html` (`lessonPage()` in `src/seo/pages.ts`: title, description, canonical, og and JSON-LD for that lesson). The text is English, from `seoData()` in `src/seo/data.ts` (the first page of each lesson, and `learn`). URLs use the lesson file name (`COURSE_SLUG` in `src/learn/course.ts`); renaming a file changes its URL, and `tests/seo.test.ts` lists all 34. `robots.txt` is in `public/`; the canonical and JSON-LD of the three entry pages are written in their own HTML. The static text is styled by `.seo-static` in `src/app/index.css`.
+- **Course page** (URL `/learn/`): `src/course/main.tsx`; the simulator is an iframe (`src/app/courseBridge.ts`). Each lesson's URL looks like `/learn/3-1-retry-storm/`; the old `?lesson=3.1` still opens and is replaced by the new URL (`lessonOf()`, `lessonHref()` in `src/course/route.ts`). Paths to the simulator and the intro page are computed from the course folder (`courseRoot()`), not from the current URL. Every state change between the page and the frame and its run (frame swap, ready, running, paused, done, the frame loading another design, a page change, a guess sent) goes through `runStep()` in `src/course/runState.ts`, with the state table at the top of that file; to change behaviour, change the table and `tests/course-run-state.test.ts` first. A lesson's optional fields (`Look`, `show`, `title`, `key`, `calc`, `learn`, `learnAt`, `recap`) are defined in `src/learn/lesson.ts`; how the page uses them is the pure functions in `src/course/steps.ts` (`lookOf()`, `patchFocus()`, `opensCharts()`, `nextTitle()`, `learnTicks()`). The numbers shown after a run or try are `MEASURES` in `src/course/measures.ts` (keys with a parameter use `measureOf()`). The messages between the frame and the course page (`ToCourse`, `FromCourse`) are all in `src/app/courseBridge.ts`.
+- **Right panel tabs**: `src/app/components/Inspector.tsx` (the tab list and the `Tab` type); components read state from `useApp`.
+- **Find limit** (web): traffic uses the current scenario's settings without its events, the target is the same as the CLI default, and k>1 is listed among the assumptions. Before it starts it checks the design and scenario, and if there are problems it lists them and does not search; otherwise it always runs the search to the end, and says it found no limit only when no step failed and no station got a request. While it searches the panel opens beside the canvas (the right panel closes first), each step shows progress at the top of the canvas and colors the cards by utilization, and at the end it marks the component that fell first. Editing the design or running the simulation cancels the search and clears the marks (a new search or "Clear" clears them too); the result is not saved as a version, and cancelling or closing ends it. File locations and implementation details are in `docs/find-limit.md`.
 - **Drafts** (edits survive a reload): `src/app/drafts.ts` is the storage (format `loadsketch/drafts@1`, newest 8, pure), `src/app/session.ts` decides when to write and what to offer. A reload restores this tab's draft; a new visit only offers the last one. Embedded frames keep none, and neither does an on-call incident before its answer (its design and scenario give the cause away).
 - **Adding a component with one click**: `src/app/place.ts` decides what it connects to (`callerFor()`) and where it goes (`freeSpot()`). It connects only when the answer is plain; add a case to `tests/place.test.ts` before you make it guess more.
 - **Find anything (⌘K) and the shortcuts**: the entries are in `src/app/components/QuickFind.tsx` (`useItems()`), the matching in `src/app/quickFind.ts`, the keys in `src/app/App.tsx` (`useActionKeys()`) and `src/app/ui.ts` (`KEYS`). A new action in a menu gets an entry here too; what a menu, a key and an entry share is in `src/app/actions.ts`.
 - **Messages on the canvas**: `src/app/components/Notice.tsx`. An error goes in the store's `error` (with `errorOf` when it is about the design or scenario, so that fixing it clears it); something that just happened goes through `notify()` in `src/app/notice.ts`, with at most one action.
 - **Find a fix** (web): after a run, tries one change at a time in the simulator and ranks the results. The changes, verdicts and search are in `src/learn/fix.ts` (`candidates()`, `compareRuns()`, `searchFixes()`), the worker pool in `src/app/fixSearch.ts`, the panel in `src/app/components/FindFix.tsx`. Hidden in practice problems and in frames. A new kind of component or setting that can fix a failure needs an entry in `LEVERS` and `candidates()`. See `docs/find-fix.md`.
-- **版本和比較**：版本存在瀏覽器（`src/app/versions.ts`，格式 `loadsketch/versions@1`），面板是 `src/app/components/Versions.tsx`。比較畫面是 `src/app/components/Compare.tsx` 和 `src/app/compare.ts`；重跑時每個版本一個 worker（`src/worker/compare.worker.ts`），這個分頁跑完的曲線留在記憶體（`src/app/curves.ts` 的 `curves`，最多 8 個，不存進 localStorage），有曲線的版本不重跑。差異清單是 `src/app/designDiff.ts` 的 `diffDesigns()`；線的配對在 `pairEdges()`，貼上設計也用它。
-- **貼上設計**：`src/app/pasteDesign.ts`。`readPasted()` 用白話說哪裡不合格式；`keepSources()` 把模型漏掉的 Terraform 匯入來源補回，改過的值改標成使用者填（`src/app/sources.ts` 的 `editedSources()`）。對話框是 `src/app/components/PasteDesign.tsx`。
-- **元件樣板**：`src/app/presets.ts`（格式 `loadsketch/presets@1`，存在 localStorage，可以匯出和匯入）。只存名稱、種類和 params。元件列的「我的樣板」在 `src/app/components/Palette.tsx`；「存成樣板」在 `src/app/components/Inspector.tsx`。
-- **自訂服務**（kind `custom`，`src/schema/kinds.ts` 的 `CUSTOM_KIND`）：使用者自己填名稱、圖示、時間、容量、錯誤率、呼叫方式和價格。引擎走和 API 伺服器一樣的共用路徑。成本是台數 × 使用者填的單價（`src/learn/cost.ts`）。練習題不能用：`src/learn/constraints.ts` 的 `customUsed()`。新增一種練習題的判定時，要呼叫它。
-- **課程（範例題目、挑戰）**：格式在 `src/learn/lesson.ts`（`Lesson`、`Question`、`Challenge`、`Step`；課程用的欄位都是選填）。一課一個檔：`src/learn/course/<單元>-<序>-<名>.ts`，`export default` 一個 `Lesson`（要有 `id`、`title`、`unit`、`order`、`minutes`、`wave`），由 `src/learn/course.ts` 的 `COURSE`、`COURSE_BY_ID` 載入；單元名稱在同一檔的 `UNITS`。共用的目標、規則和小工具在 `src/learn/lessonKit.ts`。PAIR 課用 `extraExamples`，題目或挑戰讀別的範例／情境時設它自己的 `example`、`scenario`。步驟沒寫時用 `stepsOf()` 的預設。右側面板只顯示 `src/learn/lessons.ts` 的 `LESSONS`（以範例為 key；three-tier 不放，e2e 大多開它）。每課一個測試檔 `tests/course/<同名>.test.ts`（用 `tests/course/run.ts` 跑引擎，答案不寫死數字），算慢測；`tests/course-format.test.ts`（快測）檢查每課的格式。
-- **值班題**：資料檔在 `examples/practice/oncall/`（`NN-<id>.json`），由 `src/learn/oncall.ts` 的 `INCIDENTS` 載入，格式檢查在 `src/learn/practiceData.ts`；範本在 `examples/practice/templates/`。
-- **限制題**：資料檔在 `examples/practice/constraints/`（`NN-<id>.json`），由 `src/learn/constraints.ts` 的 `PROBLEMS` 載入。
-- **需求題**（從需求和幾乎空白的畫布開始）：資料檔在 `examples/practice/briefs/`（`NN-<id>.json`），由 `src/learn/briefs.ts` 的 `BRIEFS` 載入（`compileNeed()` 把宣告式 `needs` 轉成檢查函式）。每題要有 `reference`（過關）和 `naive`（最常見的第一版，不過關），`tests/briefs.test.ts` 會跑這兩個設計。零件的速度是已知條件：處理時間不能比該種元件的預設值短（`floors` 可以另外給），命中率不能比預設高；`fixed` 的節點不能改也不能刪。題目用的情境裡，指定節點的事件（down、slow…）只能指向 `fixed` 的節點：使用者自己加的節點 id 事先不知道。
-
-## English summary
-
-loadsketch is a discrete-event simulator for system designs, with a React UI and a CLI. Layers: `src/schema` (format, component kinds, checks) → `src/engine` (simulation; `Simulation` in `sim.ts` holds every component's behaviour) → `src/learn` (lessons, on-call drills, cost) → `src/app` (UI; the simulation runs in a Web Worker). The schema and engine do not use the DOM.
-
-Rules: write a test that fails before the fix; keep `tests/golden.test.ts` hashes identical unless you mean to change behaviour (then `UPDATE_GOLDEN=1` and say why); UI text, examples and practice questions are written in English: English is the message id in `t()`/`tx()` (`src/i18n/index.ts`); run `node scripts/i18n-extract.ts`, then fill the Traditional Chinese in `src/i18n/zh-TW.ts` if you can (an empty entry is a warning, not a failure); no native `<select>` or number inputs; speed budgets use CPU time (`cpuMs()` in `tests/helpers.ts`); the design format only gains optional fields.
-
-UI changes follow `docs/design-system.md`: glass only for things that float over other content, the spring curve only on `transform`, no decorative motion on data, grey edges and arrows, a faint category glow, and every animation off under `prefers-reduced-motion`.
-
-Versions, the compare view, pasted designs, component presets and the custom service: see "新增其他東西" (`src/app/versions.ts`, `src/app/designDiff.ts`, `src/app/pasteDesign.ts`, `src/app/presets.ts`, `CUSTOM_KIND` in `src/schema/kinds.ts`). A practice judge must reject a custom service (`customUsed()` in `src/learn/constraints.ts`).
-
-To add a component kind, follow "新增一種元件" above: `KINDS` in `src/schema/kinds.ts`, the kind sets in `src/schema/design.ts`, the `handle()` and `runJob()` switches in `src/engine/sim.ts`, `src/engine/scale.ts`, cost, complexity points, parameter groups, icon, card summary, English strings, tests and an example. Run `npm run test:quick` (about 10 s) after every change, and the golden test after engine changes.
-
-Merge flow: never push directly to `main` (a GitHub ruleset blocks it with no exceptions); open a PR and squash-merge only after both CI `check` and `e2e` jobs pass (Workers Builds failing on a PR branch is normal and does not block merge).
+- **Versions and compare**: versions are kept in the browser (`src/app/versions.ts`, format `loadsketch/versions@1`); the panel is `src/app/components/Versions.tsx`. The compare view is `src/app/components/Compare.tsx` and `src/app/compare.ts`; a rerun uses one worker per version (`src/worker/compare.worker.ts`), the curves this tab has run stay in memory (`curves` in `src/app/curves.ts`, at most 8, not saved to localStorage), and a version that has curves is not rerun. The diff list is `diffDesigns()` in `src/app/designDiff.ts`; edges are paired in `pairEdges()`, which paste design uses too.
+- **Paste design**: `src/app/pasteDesign.ts`. `readPasted()` says in plain words what doesn't fit the format; `keepSources()` puts back the Terraform import sources a model dropped, and marks changed values as filled in by the user (`editedSources()` in `src/app/sources.ts`). The dialog is `src/app/components/PasteDesign.tsx`.
+- **Component presets**: `src/app/presets.ts` (format `loadsketch/presets@1`, kept in localStorage, can be exported and imported). Only the name, kind and params are kept. "My presets" in the component palette is in `src/app/components/Palette.tsx`; "Save as preset" is in `src/app/components/Inspector.tsx`.
+- **Custom service** (kind `custom`, `CUSTOM_KIND` in `src/schema/kinds.ts`): the user fills in the name, icon, time, capacity, error rate, call pattern and price. The engine takes the same shared path as an API server. Cost is machines × the user's unit price (`src/learn/cost.ts`). Practice problems can't use it: `customUsed()` in `src/learn/constraints.ts`. A new practice judge must call it.
+- **Course (example questions, challenges)**: the format is in `src/learn/lesson.ts` (`Lesson`, `Question`, `Challenge`, `Step`; the course fields are all optional). One file per lesson: `src/learn/course/<unit>-<order>-<name>.ts`, which does `export default` a `Lesson` (with `id`, `title`, `unit`, `order`, `minutes`, `wave`), loaded by `COURSE` and `COURSE_BY_ID` in `src/learn/course.ts`; unit names are `UNITS` in the same file. Shared goals, rules and helpers are in `src/learn/lessonKit.ts`. A PAIR lesson uses `extraExamples`; a question or challenge that reads another example or scenario sets its own `example` and `scenario`. A lesson without steps uses the default from `stepsOf()`. The right panel shows only `LESSONS` in `src/learn/lessons.ts` (keyed by example; three-tier is left out because most e2e tests open it). Each lesson has one test file `tests/course/<same name>.test.ts` (it runs the engine with `tests/course/run.ts`, and answers are not hard-coded numbers), counted as a slow test; `tests/course-format.test.ts` (a fast test) checks each lesson's format.
+- **On-call drills**: data files are in `examples/practice/oncall/` (`NN-<id>.json`), loaded by `INCIDENTS` in `src/learn/oncall.ts`, with format checks in `src/learn/practiceData.ts`; templates are in `examples/practice/templates/`.
+- **Constraint problems**: data files are in `examples/practice/constraints/` (`NN-<id>.json`), loaded by `PROBLEMS` in `src/learn/constraints.ts`.
+- **Brief problems** (start from a brief and an almost empty canvas): data files are in `examples/practice/briefs/` (`NN-<id>.json`), loaded by `BRIEFS` in `src/learn/briefs.ts` (`compileNeed()` turns declarative `needs` into check functions). Each problem needs a `reference` (passes) and a `naive` (the most common first version, which fails); `tests/briefs.test.ts` runs both designs. Part speeds are given: a processing time can't be shorter than that kind's default (`floors` can say otherwise), and a hit rate can't be higher than the default; `fixed` nodes can't be changed or deleted. In a problem's scenario, events aimed at a node (down, slow…) may only target `fixed` nodes: the ids of nodes the user adds are not known in advance.

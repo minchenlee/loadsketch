@@ -117,7 +117,7 @@ It is a model for learning, not a capacity planning tool.
 - **What it leaves out:** packets and bandwidth, memory and CPU cores, the contents of the data (it counts stale reads and lost writes, but cannot tell you if your data is correct), and the specific behaviour of real products. A "database" here is a generic database, not PostgreSQL.
 - **Do not** size a production system from an absolute number in a run. Measure the real system.
 
-The assumptions are written down in [docs/model.en.md](docs/model.en.md) (summary) and [docs/model.md](docs/model.md) (full, Chinese). If a run does not agree with a real system, a formula or a paper, please [open an issue](https://github.com/minchenlee/loadsketch/issues/new?template=sim-vs-real.yml). I do not know how far the model is from production systems, and reports are how it gets better.
+The assumptions are written down in [docs/model.md](docs/model.md). If a run does not agree with a real system, a formula or a paper, please [open an issue](https://github.com/minchenlee/loadsketch/issues/new?template=sim-vs-real.yml). I do not know how far the model is from production systems, and reports are how it gets better.
 
 ## Run it locally
 
@@ -181,9 +181,8 @@ npm run build          # type check, then bundle to dist/
 | `src/site/` | The intro site. Its live panels are the simulator in an iframe (`?embed=1`) |
 | `cli/` | The command line |
 | `examples/` | Designs and scenarios (JSON) |
-| `docs/model.md` | How the model works and what it assumes (Chinese) |
-| `docs/model.en.md` | The same, as an English summary |
-| `docs/design-system.md` | The look and motion rules of the UI (Chinese) |
+| `docs/model.md` | How the model works and what it assumes |
+| `docs/design-system.md` | The look and motion rules of the UI |
 
 `AGENTS.md` has the rules for changing the code, for people and for coding agents.
 

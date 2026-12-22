@@ -29,7 +29,7 @@ describe('AGENTS.md check', () => {
     expect(r.code).toBe(0);
   });
   it('fails when a section is missing', () => {
-    expect(check(swap('## 改既有行為：在哪裡', '## 行為')).code).toBe(1);
+    expect(check(swap('## Changing existing behaviour: where', '## Behaviour')).code).toBe(1);
   });
   it('fails when a path does not exist', () => {
     const r = check(swap('`src/learn/cost.ts`', '`src/learn/costs.ts`'));

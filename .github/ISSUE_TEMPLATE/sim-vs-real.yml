@@ -8,7 +8,7 @@ body:
       value: |
         loadsketch is a model, and a model can be wrong. Reports like this one are how it gets better.
         English or 中文 are both fine. Please remove company names and internal details before you post.
-        What the model does and what it leaves out: [docs/model.en.md](https://github.com/minchenlee/loadsketch/blob/main/docs/model.en.md).
+        What the model does and what it leaves out: [docs/model.md](https://github.com/minchenlee/loadsketch/blob/main/docs/model.md).
   - type: textarea
     id: design
     attributes:

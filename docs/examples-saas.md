@@ -1,411 +1,411 @@
-# 參考知名服務的概念範例
+# Concept examples based on well-known services
 
-這份文件說明 8 個參考知名服務公開資料做的單一概念範例（`url-shortener`、`cdn-offload`、`flash-sale`、`hot-shard`、`cache-cold-restart`、`location-writes`、`upload-tasks`、`timeline-fanout`）。每個範例只取公開資料裡的一個重點，縮小成模擬器能跑的大小。比較完整的架構放在範例瀏覽器的「真實服務架構」分類，說明在 [examples-architectures.md](examples-architectures.md)。
+This file explains 8 single-concept examples built from public material about well-known services (`url-shortener`, `cdn-offload`, `flash-sale`, `hot-shard`, `cache-cold-restart`, `location-writes`, `upload-tasks`, `timeline-fanout`). Each example takes one point from the public material and scales it down to a size the simulator can run. Fuller architectures are in the "Real service architectures" category of the example browser, explained in [examples-architectures.md](examples-architectures.md).
 
-先講清楚兩件事：
+Two things first:
 
-- 這些設計**不是**那家公司的真實架構。它們只取公開資料裡的一個重點，其他都簡化了。
-- 數字（rps、毫秒、台數）是為了讓 60 秒的模擬在筆電上幾秒內跑完而選的，不是真實規模。
+- These designs are **not** the companies' real architectures. They take one point from the public material and simplify everything else.
+- The numbers (rps, milliseconds, machine counts) were chosen so a 60-second simulation finishes in a few seconds on a laptop. They are not real scale.
 
-每個範例都有一個同名的情境檔 `examples/scenarios/<名稱>.json`。執行方法：
+Each example has a scenario file of the same name, `examples/scenarios/<name>.json`. To run one:
 
 ```sh
-node cli/loadsketch.ts run examples/designs/timeline-fanout.json --scenario examples/scenarios/timeline-fanout.json
+node cli/loadsketch.ts run examples/designs/timeline-fanout.json --scenario examples/scenarios/timeline-fanout.json --lang en
 ```
 
-下面的數字都是種子 1、60 秒、前 5 秒暖機的結果。不帶 `--scenario`（預設 100 rps）時，8 個設計都沒有錯誤，最忙的元件都在 6% 以下。
+All numbers below are for seed 1, 60 seconds, with the first 5 seconds as warm-up. Without `--scenario` (100 rps by default), none of the 8 designs has errors, and the busiest component in each is below 6%.
 
-| 範例 | 學什麼 | 情境 | 關鍵結果 |
+| Example | What it teaches | Scenario | Key result |
 |---|---|---|---|
-| [Bitly](#1-bitly-風格短網址轉址) | LRU 快取命中率決定 DB 負載 | 3,000 rps、讀 99%、Zipf 1.0 | 命中率 73%，DB 副本最忙 69% |
-| [Netflix](#2-netflix-風格cdn-擋住新劇上線的流量) | CDN 命中率擋住突波 | 2,000 rps，突波 4 倍 | 來源只收到 250 rps，錯誤 0% |
-| [Shopify](#3-shopify-風格限時搶購) | 限流保護後端 | 400 rps，突波 10 倍 | 429 拒絕 49,870 個，成功請求 p99 100 ms |
-| [Discord](#4-discord-風格熱門頻道造成熱分片) | 熱分片拖垮整體 | 3,500 rps、Zipf 1.2 | 一個分片 100%，平均 46%，錯誤 4.29% |
-| [Instagram](#5-instagram-風格快取失效後的驚群) | 快取故障後的驚群 | memcache 停 5 秒 | Django 滿載排隊 1,384 個，p99 596 ms |
-| [Uber](#6-uber-風格司機位置更新寫入量大分片) | 寫入量只能靠分片 | 寫 80%，爬升到 2.5 倍 | 分片 0 主庫滿載；加副本沒用，加分片有用 |
-| [Dropbox](#7-dropbox-風格上傳非同步任務) | 同步路徑上的慢依賴 | 物件儲存慢 6 倍 20 秒 | 錯誤 28.21%（逾時 6,638） |
-| [Twitter](#8-twitter-風格首頁時間軸的寫入擴散fan-out) | fan-out on write 的積壓 | 1,500 rps，突波 4 倍 | 讀取 p99 57.5 ms；擴散延遲 p99 9.6 秒 |
+| [Bitly](#1-bitly-style-short-link-redirects) | The LRU cache hit rate decides the DB load | 3,000 rps, 99% reads, Zipf 1.0 | 73% hit rate, busiest DB replica 69% |
+| [Netflix](#2-netflix-style-a-cdn-absorbs-the-traffic-of-a-new-season) | The CDN hit rate absorbs a spike | 2,000 rps, 4× spike | The origin gets only 250 rps, 0% errors |
+| [Shopify](#3-shopify-style-a-flash-sale) | Rate limiting protects the backend | 400 rps, 10× spike | 49,870 rejected with 429, successful p99 100 ms |
+| [Discord](#4-discord-style-a-hot-channel-makes-a-hot-shard) | A hot shard drags everything down | 3,500 rps, Zipf 1.2 | One shard at 100%, average 46%, 4.29% errors |
+| [Instagram](#5-instagram-style-a-thundering-herd-after-the-cache-fails) | The thundering herd after a cache failure | memcache down for 5 seconds | Django saturated with 1,384 queued, p99 596 ms |
+| [Uber](#6-uber-style-driver-location-updates-heavy-writes-sharding) | Only sharding spreads write load | 80% writes, climbing to 2.5× | Shard 0 primary saturated; more replicas don't help, more shards do |
+| [Dropbox](#7-dropbox-style-uploads-and-async-tasks) | A slow dependency on the synchronous path | Object storage 6× slower for 20 seconds | 28.21% errors (6,638 timeouts) |
+| [Twitter](#8-twitter-style-home-timeline-fan-out-on-write) | The backlog of fan-out on write | 1,500 rps, 4× spike | Read p99 57.5 ms; fan-out delay p99 9.6 seconds |
 
 ---
 
-## 1. Bitly 風格：短網址轉址
+## 1. Bitly style: short link redirects
 
-檔案：`url-shortener.json`，情境「讀取 99%：20 萬個短網址，點擊很集中」。
+File: `url-shortener.json`, scenario "Reads 99%: 200k short links, clicks are very concentrated".
 
-### 真實服務做什麼
+### What the real service does
 
-短網址服務把一個短碼對應到原網址。建立一次，之後被點很多次。下面的系統設計案例估計讀寫比約 1000:1，轉址要在 100 ms 內完成，熱門的短碼放在 Redis 或 Memcached，用 LRU 淘汰；沒命中再查資料庫並寫回快取。
+A link shortener maps a short code to the original URL. A link is created once and then clicked many times. The system design case study below estimates a read/write ratio of about 1000:1, a redirect within 100 ms, and hot short codes kept in Redis or Memcached with LRU eviction; a miss reads the database and writes back to the cache.
 
-這是常見的系統設計題，不是 Bitly 自己公開的架構。我沒找到 Bitly 官方的架構文章。
+This is a common system design question, not an architecture Bitly published. I found no official Bitly architecture article.
 
-來源：
+Sources:
 
-- Hello Interview, *Design a URL Shortener Like Bit.ly*：<https://www.hellointerview.com/learn/system-design/answer-keys/bitly>
+- Hello Interview, *Design a URL Shortener Like Bit.ly*: <https://www.hellointerview.com/learn/system-design/answer-keys/bitly>
 
-### 對應到元件
+### Mapping to components
 
-| 真實系統 | 模型 |
+| Real system | Model |
 |---|---|
-| 轉址伺服器 | `api`（API Server，4 台 × 32） |
-| Redis 短碼快取 | `cache`，`mode: lru`，`capacityKeys: 20000` |
-| 網址資料庫 | `db`，1 個副本，讀取 5 ms |
-| 熱門程度 | 情境 `keys: { count: 200000, zipf: 1.0 }` |
+| Redirect servers | `api` (API Server, 4 instances × 32) |
+| Redis short code cache | `cache`, `mode: lru`, `capacityKeys: 20000` |
+| URL database | `db`, 1 replica, 5 ms reads |
+| Popularity | scenario `keys: { count: 200000, zipf: 1.0 }` |
 
-### 簡化了什麼
+### What is simplified
 
-- 沒有 301／302 轉址的瀏覽器快取，也沒有點擊統計（真實系統會非同步送到 Kafka）。
-- 快取一開始是冷的，60 秒內的命中率包含冷啟動的未命中。
+- No browser caching of 301/302 redirects, and no click analytics (a real system sends them to Kafka asynchronously).
+- The cache starts cold, so the 60-second hit rate includes cold-start misses.
 
-### 情境顯示什麼
+### What the scenario shows
 
 ```
-請求：送出 165,681，成功 165,681，失敗 0（錯誤率 0.00%）
-成功請求的延遲（ms）：平均 46.3，p50 44.9，p95 55.3，p99 63.6
-cache  3,820.45 rps  命中率 73%
-db       837.35 rps  忙碌 27%  最忙 52%
-瓶頸：目前沒有元件接近上限；最忙的是網址資料庫 副本 1（最忙時 69%）。
+Requests: 165,681 offered, 165,681 ok, 0 failed (error rate 0.00%)
+Latency of successful requests (ms): mean 46.3, p50 44.9, p95 55.3, p99 63.6
+cache  3,820.45 rps  hit rate 73%
+db       837.35 rps  busy 27%  busiest 52%
+Bottleneck: No component is near its limit right now; the busiest is URL database Replica 1 (69% at its busiest).
 ```
 
-27% 的讀取沒命中，落到資料庫副本。資料庫還有餘裕。
+27% of reads miss and fall through to the database replica. The database still has headroom.
 
-### 試試看
+### Try it
 
-- 把 `cache.capacityKeys` 改成 `2000`：命中率掉到 52%，DB 收到 1,457 rps，副本 1 平均忙碌 90%，p99 從 63.6 升到 94.6 ms。快取容量小一點，資料庫就要扛兩倍。
-- 把情境的 `zipf` 改成 `0`（每個短碼一樣熱門）：看 LRU 命中率怎麼變。
+- Set `cache.capacityKeys` to `2000`: the hit rate drops to 52%, the DB gets 1,457 rps, replica 1 averages 90% busy, and p99 rises from 63.6 to 94.6 ms. A slightly smaller cache makes the database carry twice the load.
+- Set the scenario's `zipf` to `0` (every short code equally popular): watch how the LRU hit rate changes.
 
 ---
 
-## 2. Netflix 風格：CDN 擋住新劇上線的流量
+## 2. Netflix style: a CDN absorbs the traffic of a new season
 
-檔案：`cdn-offload.json`，情境「新一季上線：第 20 秒起流量變 4 倍」。
+File: `cdn-offload.json`, scenario "New season: traffic 4× from second 20".
 
-### 真實服務做什麼
+### What the real service does
 
-Netflix 的 Open Connect 是自己的 CDN。快取設備（OCA）放在網路交換中心，也免費放進 ISP 的機房裡。Netflix 能預測會員要看什麼，所以在離峰的 fill window 先把大部分內容推到 OCA 上。AWS 上的控制平面依檔案位置、健康狀態和距離，把用戶端導到最合適的 OCA。
+Netflix's Open Connect is its own CDN. Its cache appliances (OCAs) sit at internet exchange points and, free of charge, inside ISP data centers. Netflix can predict what members will watch, so it pushes most content to the OCAs ahead of time in an off-peak fill window. A control plane on AWS steers each client to the best OCA by file location, health and distance.
 
-來源：
+Sources:
 
-- Netflix Open Connect：<https://openconnect.netflix.com/en/>
-- *Open Connect Overview*（PDF）：<https://openconnect.netflix.com/Open-Connect-Overview.pdf>
+- Netflix Open Connect: <https://openconnect.netflix.com/en/>
+- *Open Connect Overview* (PDF): <https://openconnect.netflix.com/Open-Connect-Overview.pdf>
 
-### 對應到元件
+### Mapping to components
 
-| 真實系統 | 模型 |
+| Real system | Model |
 |---|---|
-| OCA（ISP 內的快取設備） | `cdn`，`hitRatio: 0.95` |
-| 回到 AWS 的來源 | `lb` → `origin`（2 台 × 32，排隊上限 200） |
-| 影片檔存放處 | `s3`（Object Storage，GET 40 ms） |
+| OCA (cache appliance inside the ISP) | `cdn`, `hitRatio: 0.95` |
+| The origin back on AWS | `lb` → `origin` (2 instances × 32, queue limit 200) |
+| Where video files are stored | `s3` (Object Storage, GET 40 ms) |
 
-### 簡化了什麼
+### What is simplified
 
-- 模型的 CDN 容量無限，也沒有頻寬。真實的 OCA 有網卡和磁碟的上限。
-- 沒有「事先推送」：模型的 CDN 只用固定命中率。
-- 一個請求代表一次取檔，不是一段影片串流。
+- The model's CDN has unlimited capacity and no bandwidth limit. Real OCAs are limited by their network cards and disks.
+- No pre-positioning: the model's CDN uses only a fixed hit rate.
+- One request stands for one file fetch, not a video stream.
 
-### 情境顯示什麼
+### What the scenario shows
 
 ```
-請求：送出 230,678，成功 230,678，失敗 0（錯誤率 0.00%）
-成功請求的延遲（ms）：平均 51.9，p50 44.9，p95 134，p99 186
-cdn     4,194.31 rps  命中率 95%
-origin    250.31 rps  忙碌 21%
-瓶頸：目前沒有元件接近上限；最忙的是來源服務（最忙時 47%）。
+Requests: 230,678 offered, 230,678 ok, 0 failed (error rate 0.00%)
+Latency of successful requests (ms): mean 51.9, p50 44.9, p95 134, p99 186
+cdn     4,194.31 rps  hit rate 95%
+origin    250.31 rps  busy 21%
+Bottleneck: No component is near its limit right now; the busiest is Origin service (47% at its busiest).
 ```
 
-使用者送了 4,194 rps，來源只收到 250 rps。突波幾乎全被 CDN 吃掉。
+Users send 4,194 rps and the origin gets only 250 rps. The CDN absorbs almost all of the spike.
 
-### 試試看
+### Try it
 
-- 把 `cdn.hitRatio` 改成 `0.8`：來源收到 870 rps，排隊 142 個，8,236 個請求被拒（錯誤率 3.57%），p99 從 186 升到 519 ms。命中率只差 15 個百分點，來源的流量變成 3.5 倍。
-- 保持 `0.8`，把 `origin.instances` 加到 `4`：看要加多少台才補得回 CDN 少擋的流量。
+- Set `cdn.hitRatio` to `0.8`: the origin gets 870 rps, 142 requests queue, 8,236 requests are rejected (3.57% errors), and p99 rises from 186 to 519 ms. A hit rate only 15 points lower makes the origin traffic 3.5×.
+- Keep `0.8` and raise `origin.instances` to `4`: see how many machines it takes to make up for what the CDN no longer absorbs.
 
 ---
 
-## 3. Shopify 風格：限時搶購
+## 3. Shopify style: a flash sale
 
-檔案：`flash-sale.json`，情境「開賣：第 15 秒起流量變 10 倍，持續 20 秒」。
+File: `flash-sale.json`, scenario "Sale opens: traffic 10× from second 15 for 20 seconds".
 
-### 真實服務做什麼
+### What the real service does
 
-Kylie Cosmetics 這類商家開賣時，結帳流量幾乎每週都會暴增。2016 年 2 月的一次開賣讓她的商店和同一個資料庫分片上的其他商店一起掛掉。原因是每個結帳步驟都在改同一筆 MySQL 紀錄。Shopify 先在 Nginx/OpenResty 邊緣層加了漏桶節流：每 5 秒放行固定數量，多的人看到排隊頁，頁面會自己再試。通過的人拿到簽名 cookie，之後不再被擋。
+When merchants like Kylie Cosmetics open a sale, checkout traffic spikes almost every week. A sale in February 2016 took down her store along with the other stores on the same database shard. The cause was that every checkout step changed the same MySQL row. Shopify first added a leaky bucket throttle at the Nginx/OpenResty edge: a fixed number of people get through every 5 seconds, the rest see a queue page that retries by itself, and those who get through receive a signed cookie and are not throttled again.
 
-來源：
+Sources:
 
-- Shopify Engineering, *Surviving Flashes of High-Write Traffic Using Scriptable Load Balancers (Part I)*：<https://shopify.engineering/surviving-flashes-of-high-write-traffic-using-scriptable-load-balancers-part-i>
+- Shopify Engineering, *Surviving Flashes of High-Write Traffic Using Scriptable Load Balancers (Part I)*: <https://shopify.engineering/surviving-flashes-of-high-write-traffic-using-scriptable-load-balancers-part-i>
 
-### 對應到元件
+### Mapping to components
 
-| 真實系統 | 模型 |
+| Real system | Model |
 |---|---|
-| 邊緣層的漏桶節流 | `limiter`（Rate Limiter，1,500 req/s，突發 300） |
-| 結帳服務 | `checkout`（4 台 × 16） |
-| 商店資料庫（MySQL） | `db`，寫入 12 ms，16 條連線 |
+| Leaky bucket throttle at the edge | `limiter` (Rate Limiter, 1,500 req/s, burst 300) |
+| Checkout service | `checkout` (4 instances × 16) |
+| Store database (MySQL) | `db`, 12 ms writes, 16 connections |
 
-### 簡化了什麼
+### What is simplified
 
-- 模型的限流器回 429。Shopify 回的是排隊頁，使用者會自動再試；模型沒有「被拒後再來」。
-- 沒有「通過一次就不再被擋」的 cookie，每個請求各自計算。
-- 限流是全站一個桶，不是每家商店一個桶。
+- The model's rate limiter returns 429. Shopify returns a queue page and the user retries automatically; the model has no "come back after a rejection".
+- No cookie that lets you through after the first pass; every request is counted on its own.
+- The limit is one bucket for the whole site, not one bucket per store.
 
-### 情境顯示什麼
+### What the scenario shows
 
 ```
-請求：送出 94,181，成功 44,311，失敗 49,870（錯誤率 52.95%）
-  失敗原因：被限流（429） 49,870
-成功請求的延遲（ms）：平均 57.9，p50 54.8，p95 81.5，p99 100
-checkout  805.62 rps  忙碌 20%
-db        805.67 rps  忙碌 20%  最忙 24%
-瓶頸：目前沒有元件接近上限。
+Requests: 94,181 offered, 44,311 ok, 49,870 failed (error rate 52.95%)
+  Failure reasons: Rate limited (429) 49,870
+Latency of successful requests (ms): mean 57.9, p50 54.8, p95 81.5, p99 100
+checkout  805.62 rps  busy 20%
+db        805.67 rps  busy 20%  busiest 24%
+Bottleneck: No component is near its limit right now.
 ```
 
-一半的請求被擋在門口。但被放行的人，結帳延遲和平常一樣（p99 100 ms），資料庫沒有被壓垮。
+Half the requests are stopped at the door. But for the people let through, checkout latency is the same as usual (p99 100 ms), and the database is not overwhelmed.
 
-### 試試看
+### Try it
 
-- 把 `limiter.ratePerSec` 和 `burst` 都改成 `100000`（等於拿掉限流）：結帳服務排隊 280 個，12,681 個請求排隊滿被拒，成功請求的 p99 從 100 升到 363 ms。失敗少了，但每個人都變慢，而且被拒的是排在後面、已經等很久的人。
-- 把 `ratePerSec` 調到資料庫主庫剛好撐得住的值，找出「拒絕最少、延遲還正常」的點。
+- Set both `limiter.ratePerSec` and `burst` to `100000` (the same as removing the limit): the checkout service queues 280, 12,681 requests are rejected because the queue is full, and successful p99 rises from 100 to 363 ms. Fewer failures, but everyone gets slower, and the ones rejected are those at the back who have already waited a long time.
+- Set `ratePerSec` to just what the database primary can hold, and find the point with the fewest rejections and still normal latency.
 
 ---
 
-## 4. Discord 風格：熱門頻道造成熱分片
+## 4. Discord style: a hot channel makes a hot shard
 
-檔案：`hot-shard.json`，情境「大型伺服器發公告：少數頻道非常熱」。
+File: `hot-shard.json`, scenario "A big server makes an announcement: a few channels are very hot".
 
-### 真實服務做什麼
+### What the real service does
 
-Discord 的訊息依頻道和時間區段分割。一個大伺服器很熱時，同一個分割區被大量讀取，所在的節點變慢，連帶拖慢同節點上的其他查詢（hot partition）。他們從 177 台 Cassandra 換到 72 台 ScyllaDB，並在 API 和資料庫之間加了 Rust 寫的 data service：同一列的同時請求只查一次資料庫（request coalescing），並用一致性雜湊把同一個頻道的請求送到同一台 data service。
+Discord partitions messages by channel and time bucket. When a big server gets hot, one partition is read heavily, its node slows down, and that slows the other queries on the same node too (a hot partition). They moved from 177 Cassandra nodes to 72 ScyllaDB nodes, and added data services written in Rust between the API and the database: concurrent requests for the same row query the database only once (request coalescing), and consistent hashing sends requests for the same channel to the same data service instance.
 
-來源：
+Sources:
 
-- Discord, *How Discord Stores Trillions of Messages*：<https://discord.com/blog/how-discord-stores-trillions-of-messages>
+- Discord, *How Discord Stores Trillions of Messages*: <https://discord.com/blog/how-discord-stores-trillions-of-messages>
 
-### 對應到元件
+### Mapping to components
 
-| 真實系統 | 模型 |
+| Real system | Model |
 |---|---|
-| API | `api`（4 台 × 32） |
-| Rust data service | `data`（4 台 × 32，只轉送） |
-| 訊息資料庫（依頻道分割） | `messages`（Sharded DB，8 個分片，每片 4 條連線） |
-| 熱門頻道 | 情境 `keys: { count: 50000, zipf: 1.2 }` |
+| API | `api` (4 instances × 32) |
+| Rust data service | `data` (4 instances × 32, forwarding only) |
+| Message database (partitioned by channel) | `messages` (Sharded DB, 8 shards, 4 connections per shard) |
+| Hot channels | scenario `keys: { count: 50000, zipf: 1.2 }` |
 
-### 簡化了什麼
+### What is simplified
 
-- `data` 沒有 request coalescing，也沒有依頻道路由，只是多一跳。模擬器沒有這個功能（見文末「缺的元件」）。
-- 分割只看 key，沒有時間區段。
+- `data` has no request coalescing and no per-channel routing; it is just one more hop. The simulator doesn't have this feature (see "Missing components" at the end).
+- Partitioning looks only at the key, with no time buckets.
 
-### 情境顯示什麼
+### What the scenario shows
 
 ```
-請求：送出 193,154，成功 184,871，失敗 8,283（錯誤率 4.29%）
-  失敗原因：排隊滿了被拒 8,283
-成功請求的延遲（ms）：平均 622，p50 639，p95 772，p99 828
-api       3,512.18 rps  忙碌 100%  排隊 1,811
-messages  3,338.27 rps  平均忙碌 46%  最忙 100%
-瓶頸：API（4 台都很忙）幾乎一直滿載……下游最忙的是訊息資料庫（分片）（最忙時 100%）。
+Requests: 193,154 offered, 184,871 ok, 8,283 failed (error rate 4.29%)
+  Failure reasons: Rejected because the queue is full 8,283
+Latency of successful requests (ms): mean 622, p50 639, p95 772, p99 828
+api       3,512.18 rps  busy 100%  queued 1,811
+messages  3,338.27 rps  average busy 46%  busiest 100%
+Bottleneck: API (4 instances all busy) is saturated almost all the time… the busiest downstream is Message database (sharded) (100% at its busiest).
 ```
 
-8 個分片平均只忙 46%，但熱的那一片 100%。它變慢，API 的執行緒全卡在等它，所有人都變慢，連查冷頻道的人也一樣。
+The 8 shards average only 46% busy, but the hot one is at 100%. It slows down, all the API threads get stuck waiting on it, and everyone gets slower, including people reading cold channels.
 
-### 試試看
+### Try it
 
-- 把 `messages.shards` 改成 `16`：錯誤變成 0，p99 降到 84 ms，但熱分片仍然平均忙碌 90%。加分片只是把「其他 key」分得更散，最熱的 key 還是只在一片上。
-- 把情境的 `zipf` 改成 `0`：同樣 3,500 rps，看 8 個分片是否都很輕鬆。
+- Set `messages.shards` to `16`: errors go to 0 and p99 drops to 84 ms, but the hot shard still averages 90% busy. More shards only spread the "other keys" more thinly; the hottest key still lives on one shard.
+- Set the scenario's `zipf` to `0`: at the same 3,500 rps, see whether all 8 shards are comfortable.
 
 ---
 
-## 5. Instagram 風格：快取失效後的驚群
+## 5. Instagram style: a thundering herd after the cache fails
 
-檔案：`cache-cold-restart.json`，情境「memcache 第 25 秒停 5 秒，恢復時是冷的」。
+File: `cache-cold-restart.json`, scenario "memcache down for 5 seconds at second 25, cold when it comes back".
 
-### 真實服務做什麼
+### What the real service does
 
-Instagram 2016 年的 QCon 投影片：使用者、貼文、好友關係放在 PostgreSQL，一個主庫，每個區域有副本；讀取在本地，寫入跨區到主庫。前面用 memcache，每秒數百萬次讀寫。快取被清掉時，所有 Django 伺服器同時去查資料庫（投影片寫 "Cache invalidated → All djangos try to access DB"）。他們用 memcache lease 解決：只讓一個請求去資料庫補值，其他人等或先用舊值。
+From Instagram's 2016 QCon slides: users, posts and friendships live in PostgreSQL, with one primary and replicas in each region; reads are local and writes cross regions to the primary. In front is memcache, with millions of reads and writes per second. When the cache is invalidated, every Django server queries the database at once (the slides say "Cache invalidated → All djangos try to access DB"). They solved it with memcache leases: only one request goes to the database to fill the value, and the others wait or use the old value.
 
-來源：
+Sources:
 
-- Lisa Guo, *Scaling Instagram Infrastructure*（QCon SF 2016 投影片）：<https://qconsf.com/sf2016/system/files/presentation-slides/scaling_instagram_infrastructure_-_qcon_sf_2016.pdf>
+- Lisa Guo, *Scaling Instagram Infrastructure* (QCon SF 2016 slides): <https://qconsf.com/sf2016/system/files/presentation-slides/scaling_instagram_infrastructure_-_qcon_sf_2016.pdf>
 
-### 對應到元件
+### Mapping to components
 
-| 真實系統 | 模型 |
+| Real system | Model |
 |---|---|
-| Django | `django`（6 台 × 32） |
-| memcache | `memcache`，`mode: lru`，3 台，容量 30,000 個 key |
-| PostgreSQL 主庫＋副本 | `pg`，2 個副本，每台 8 條連線，讀取 6 ms |
+| Django | `django` (6 instances × 32) |
+| memcache | `memcache`, `mode: lru`, 3 instances, capacity 30,000 keys |
+| PostgreSQL primary + replicas | `pg`, 2 replicas, 8 connections each, 6 ms reads |
 
-### 簡化了什麼
+### What is simplified
 
-- 用「快取停 5 秒」代表「快取被清空」。模型裡快取故障時，服務直接讀資料庫；恢復時快取是空的。
-- 這個範例沒開防擊穿。模型有 lease 和 coalescing（快取的 `stampede` 參數，見 `cache-lease` 範例），可以打開來比較；沒有 stale 讀取（見「缺的元件」）。
-- 只有一個區域。
+- "Cache down for 5 seconds" stands for "cache flushed". In the model, while the cache is down, services read the database directly; when it comes back, the cache is empty.
+- This example has no stampede protection turned on. The model has leases and coalescing (the cache's `stampede` parameter, see the `cache-lease` example) that you can turn on to compare; there are no stale reads (see "Missing components").
+- Only one region.
 
-### 情境顯示什麼
+### What the scenario shows
 
 ```
-請求：送出 165,681，成功 165,681，失敗 0（錯誤率 0.00%）
-成功請求的延遲（ms）：平均 87.7，p50 49.6，p95 417，p99 596
-memcache  命中率 64%  元件故障 26,212
+Requests: 165,681 offered, 165,681 ok, 0 failed (error rate 0.00%)
+Latency of successful requests (ms): mean 87.7, p50 49.6, p95 417, p99 596
+memcache  hit rate 64%  component down 26,212
 pg        1,341.73 rps
-瓶頸：Django 在第 27 秒前後滿載（那一秒忙碌 100%，排隊 1,384 個）……下游最忙的是 PostgreSQL（最忙時 100%）。
+Bottleneck: Django is saturated around second 27 (busy 100% at that second, 1,384 queued)… the busiest downstream is PostgreSQL (peak 100%).
 ```
 
-平常 p50 約 50 ms。快取一停，資料庫副本忙到 100%，Django 的執行緒全在等資料庫，p99 升到 596 ms。沒有請求失敗，但整段變慢。
+Normally p50 is about 50 ms. Once the cache stops, the database replicas reach 100% busy, all the Django threads wait on the database, and p99 rises to 596 ms. No request fails, but the whole run gets slower.
 
-### 試試看
+### Try it
 
-- 把 `pg.replicas` 改成 `4`：p99 降到 77.6 ms，副本最忙 65%。用更多副本也能扛過驚群，代價是平常閒置的機器。
-- 把 `memcache.capacityKeys` 改成 `60000`：結果完全一樣。60 秒內讀過的 key 不到 3 萬個，所以容量不是限制；未命中多半是「第一次讀」（冷快取）。這正是驚群的來源。
+- Set `pg.replicas` to `4`: p99 drops to 77.6 ms and the busiest replica is at 65%. More replicas can also ride out the herd, at the cost of machines that sit idle most of the time.
+- Set `memcache.capacityKeys` to `60000`: the result is exactly the same. Fewer than 30,000 keys are read in 60 seconds, so capacity is not the limit; most misses are "first reads" (a cold cache). That is exactly where the herd comes from.
 
 ---
 
-## 6. Uber 風格：司機位置更新（寫入量大、分片）
+## 6. Uber style: driver location updates (heavy writes, sharding)
 
-檔案：`location-writes.json`，情境「尖峰時段：第 10 秒起 30 秒內流量爬到 2.5 倍」。
+File: `location-writes.json`, scenario "Rush hour: traffic climbs to 2.5× over 30 seconds from second 10".
 
-### 真實服務做什麼
+### What the real service does
 
-Uber 的司機 App 一直回報位置。地理服務把這些短期資料放在 worker 的記憶體，不放資料庫。Ringpop 用一致性雜湊把 key 分到各台機器：收到請求的節點算出 key 屬於誰，再轉過去；用 SWIM gossip 協定偵測成員加入和故障。
+Uber's driver app reports its location all the time. The geo service keeps this short-lived data in worker memory, not in a database. Ringpop uses consistent hashing to assign keys to machines: the node that receives a request works out who owns the key and forwards it there, and the SWIM gossip protocol detects members joining and failing.
 
-來源：
+Sources:
 
-- Uber Engineering, *Ringpop: Open Source Node.js Library*：<https://www.uber.com/blog/ringpop-open-source-nodejs-library/>
+- Uber Engineering, *Ringpop: Open Source Node.js Library*: <https://www.uber.com/blog/ringpop-open-source-nodejs-library/>
 
-### 對應到元件
+### Mapping to components
 
-| 真實系統 | 模型 |
+| Real system | Model |
 |---|---|
-| 司機 App | `drivers`，讀取只有 20% |
-| 位置服務 | `loc`（4 台 × 32） |
-| 依 key 分散的位置資料 | `geo`（Sharded DB，4 個分片，每片 1 個副本，4 條連線，寫入 5 ms） |
-| 司機分布 | 情境 `zipf: 0`（每個司機一樣頻繁） |
+| Driver app | `drivers`, only 20% reads |
+| Location service | `loc` (4 instances × 32) |
+| Location data spread by key | `geo` (Sharded DB, 4 shards, 1 replica each, 4 connections, 5 ms writes) |
+| Driver distribution | scenario `zipf: 0` (every driver equally frequent) |
 
-### 簡化了什麼
+### What is simplified
 
-- Uber 把位置放在服務的記憶體裡；模擬器沒有「有狀態、依 key 路由的服務」，所以用分片資料庫代替。
-- 沒有地理查詢（找附近司機），讀取只是一般的 key 查詢。
-- 沒有節點加入或離開時的重新分配。
+- Uber keeps locations in the service's memory; the simulator has no "stateful service routed by key", so a sharded database stands in for it.
+- No geo queries (find nearby drivers); reads are plain key lookups.
+- No rebalancing when nodes join or leave.
 
-### 情境顯示什麼
+### What the scenario shows
 
 ```
-請求：送出 161,779，成功 161,779，失敗 0（錯誤率 0.00%）
-成功請求的延遲（ms）：平均 56.0，p50 51.6，p95 84.8，p99 109
-geo  2,940.73 rps  忙碌 53%  最忙 74%  排隊 20.5
-瓶頸：位置資料（分片） 分片 0 主庫在第 43 秒前後滿載（那一秒忙碌 100%，排隊 85 個）。
+Requests: 161,779 offered, 161,779 ok, 0 failed (error rate 0.00%)
+Latency of successful requests (ms): mean 56.0, p50 51.6, p95 84.8, p99 109
+geo  2,940.73 rps  busy 53%  busiest 74%  queued 20.5
+Bottleneck: Location data (sharded) Shard 0 Primary is saturated around second 43 (busy 100% at that second, 85 queued).
 ```
 
-流量爬到 2.5 倍時，寫入都打在分片主庫上，主庫先滿。副本只分到讀取，幫不上忙。
+As traffic climbs to 2.5×, all the writes land on the shard primaries, and the primary fills up first. Replicas only get reads and can't help.
 
-### 試試看
+### Try it
 
-- 把 `geo.replicas` 改成 `3`：主庫一樣在第 45 秒滿載，p99 還略升到 114 ms（每個副本也要套用寫入）。讀副本救不了寫入。
-- 把 `geo.shards` 改成 `8`：最忙的分片只到 56%，p99 降到 66.8 ms。寫入量只能靠分片分攤。
+- Set `geo.replicas` to `3`: the primary still saturates at second 45, and p99 even rises slightly to 114 ms (every replica has to apply the writes too). Read replicas can't rescue writes.
+- Set `geo.shards` to `8`: the busiest shard reaches only 56% and p99 drops to 66.8 ms. Only sharding spreads write load.
 
 ---
 
-## 7. Dropbox 風格：上傳＋非同步任務
+## 7. Dropbox style: uploads and async tasks
 
-檔案：`upload-tasks.json`，情境「物件儲存第 20 秒起慢 6 倍，持續 20 秒」。
+File: `upload-tasks.json`, scenario "Object storage 6× slower from second 20 for 20 seconds".
 
-### 真實服務做什麼
+### What the real service does
 
-Dropbox 的 ATF（Async Task Framework）讓各團隊排程背景任務。Frontend 用 RPC 收請求，寫進任務儲存（Edgestore）；Store Consumer 約每 2 秒撈出到期的任務，放進 SQS；每台機器的 Controller 拉任務交給 Executor 執行。保證至少執行一次（at-least-once），設計目標每秒 1 萬個任務，文章寫作時每秒約 9,000 個。
+Dropbox's ATF (Async Task Framework) lets teams schedule background tasks. The Frontend takes requests over RPC and writes them to the task store (Edgestore); the Store Consumer pulls due tasks about every 2 seconds and puts them into SQS; a Controller on each machine pulls tasks and hands them to an Executor. Execution is at-least-once; the design target is 10,000 tasks per second, and at the time of writing it ran about 9,000 per second.
 
-來源：
+Sources:
 
-- Dropbox Tech, *How we designed Dropbox ATF: an async task framework*：<https://dropbox.tech/infrastructure/asynchronous-task-scheduling-at-dropbox>
+- Dropbox Tech, *How we designed Dropbox ATF: an async task framework*: <https://dropbox.tech/infrastructure/asynchronous-task-scheduling-at-dropbox>
 
-### 對應到元件
+### Mapping to components
 
-| 真實系統 | 模型 |
+| Real system | Model |
 |---|---|
-| 上傳 API（同步寫檔案區塊） | `api` → `blob`（Object Storage，PUT 60 ms，逾時 2 秒） |
-| SQS | `tasks`（Queue） |
-| Executor | `exec`（Worker，4 台 × 8，50 ms） |
-| 中繼資料 | `meta`（Database，1 個副本） |
+| Upload API (writes file blocks synchronously) | `api` → `blob` (Object Storage, PUT 60 ms, 2-second timeout) |
+| SQS | `tasks` (Queue) |
+| Executor | `exec` (Worker, 4 instances × 8, 50 ms) |
+| Metadata | `meta` (Database, 1 replica) |
 
-### 簡化了什麼
+### What is simplified
 
-- 沒有 Store Consumer 的 2 秒輪詢、沒有優先順序、沒有任務排程時間。
-- 這個範例的佇列是「交出就刪」：worker 故障時，訊息算失敗，不會重送。真實的 ATF 是 at-least-once；把佇列的 `delivery` 改成 `at_least_once` 就會重送（見 `async-reliable` 範例）。
-- 讀取（列出檔案）也走同一個上傳 API，所以會被寫入拖慢。
+- No 2-second polling by the Store Consumer, no priorities, no task schedule times.
+- This example's queue deletes a message once it is handed out: when a worker fails, the message counts as failed and is not redelivered. The real ATF is at-least-once; set the queue's `delivery` to `at_least_once` to get redelivery (see the `async-reliable` example).
+- Reads (listing files) go through the same upload API, so writes slow them down.
 
-### 情境顯示什麼
+### What the scenario shows
 
 ```
-請求：送出 33,094，成功 23,757，失敗 9,337（錯誤率 28.21%）
-  失敗原因：逾時 6,638，排隊滿了被拒 2,699
-成功請求的延遲（ms）：平均 320，p50 80.7，p95 2048，p99 2816
-非同步工作（進佇列到處理完）：15,069 件，p50 59.3 ms，p99 1309 ms
-瓶頸：API Gateway 在第 23 秒前後滿載……下游最忙的是上傳 API（最忙時 100%）。
+Requests: 33,094 offered, 23,757 ok, 9,337 failed (error rate 28.21%)
+  Failure reasons: Timeout 6,638, Rejected because the queue is full 2,699
+Latency of successful requests (ms): mean 320, p50 80.7, p95 2048, p99 2816
+Async jobs (queued to done): 15,069 jobs, p50 59.3 ms, p99 1309 ms
+Bottleneck: Upload API is saturated around second 22… 2,699 requests at upstream API Gateway were rejected because its queue was full while waiting on Upload API.
 ```
 
-物件儲存本身不忙（2%），只是慢。上傳 API 的執行緒都卡在等 PUT，連讀取也排不到，使用者端逾時 6,638 次。
+The object storage itself is not busy (2%), only slow. All the upload API's threads are stuck waiting on PUT, even reads can't get a turn, and users see 6,638 timeouts.
 
-### 試試看
+### Try it
 
-- 把 PUT 移到非同步路徑（把 `api → blob` 這條線改成 `exec → blob`）：前台錯誤變成 0，p99 69.5 ms。但 executor 變成 100% 忙碌，佇列結束時還有 5,194 則，非同步延遲 p99 升到 20 秒。慢的依賴沒有消失，只是從「使用者等」變成「任務晚做」。
-- 再把 `exec.instances` 加到 `8`，看佇列能不能在突發結束後消化完。
+- Move the PUT to the async path (change the `api → blob` edge to `exec → blob`): front-end errors go to 0 and p99 is 69.5 ms. But the executor becomes 100% busy, 5,194 messages are still in the queue at the end, and the async delay p99 rises to 20 seconds. The slow dependency didn't go away; it changed from "users wait" to "tasks run late".
+- Then raise `exec.instances` to `8`, and see whether the queue drains after the burst ends.
 
 ---
 
-## 8. Twitter 風格：首頁時間軸的寫入擴散（fan-out）
+## 8. Twitter style: home timeline fan-out on write
 
-檔案：`timeline-fanout.json`，情境「大事件：第 20 秒起流量變 4 倍，持續 15 秒」。
+File: `timeline-fanout.json`, scenario "Big event: traffic 4× from second 20 for 15 seconds".
 
-### 真實服務做什麼
+### What the real service does
 
-2013 年的資料：每天約 4 億則推文，平均每秒 5K 則，大事件時超過 12K；時間軸讀取每秒約 30 萬次，所以是讀多寫少的系統。Twitter 在發文時就把推文 ID 塞進每個追蹤者的時間軸（存在 Redis 叢集，每人最多約 800 筆，複製 3 份），讀取只要查一次。代價是寫入擴散：送到 100 萬個追蹤者，中位數 3.5 秒，p99 可能到 5 分鐘；名人帳號會讓佇列積壓，甚至回覆比原文先出現，所以他們改成名人推文在讀取時才合併。
+From 2013 figures: about 400 million tweets a day, 5K per second on average and over 12K during big events; about 300K timeline reads per second, so the system is read-heavy. When a tweet is posted, Twitter puts its ID into the timeline of every follower (stored in a Redis cluster, up to about 800 entries per person, replicated 3 times), so a read is a single lookup. The cost is fan-out on write: delivering to 1 million followers takes 3.5 seconds at the median and can take 5 minutes at p99; celebrity accounts back up the queue, and a reply can even appear before the original, so they changed to merging celebrity tweets at read time.
 
-來源：
+Sources:
 
-- High Scalability, *The Architecture Twitter Uses To Deal With 150M Active Users*：<https://highscalability.com/the-architecture-twitter-uses-to-deal-with-150m-active-users/>
-- Raffi Krikorian, *Timelines at Scale*（QCon SF 2012，InfoQ）：<https://www.infoq.com/presentations/Twitter-Timeline-Scalability/>
+- High Scalability, *The Architecture Twitter Uses To Deal With 150M Active Users*: <https://highscalability.com/the-architecture-twitter-uses-to-deal-with-150m-active-users/>
+- Raffi Krikorian, *Timelines at Scale* (QCon SF 2012, InfoQ): <https://www.infoq.com/presentations/Twitter-Timeline-Scalability/>
 
-### 對應到元件
+### Mapping to components
 
-| 真實系統 | 模型 |
+| Real system | Model |
 |---|---|
-| 時間軸 API | `api`（6 台 × 32），讀取走快取，寫入丟佇列 |
-| Redis 時間軸 | `tlcache`（命中率 97%），沒命中讀 `timelines` |
-| fan-out 佇列和服務 | `fanout`（Queue）→ `fanworker`（4 台 × 4，40 ms） |
-| 時間軸儲存 | `timelines`（Sharded DB，8 個分片） |
+| Timeline API | `api` (6 instances × 32); reads go to the cache, writes go to the queue |
+| Redis timelines | `tlcache` (97% hit rate); a miss reads `timelines` |
+| Fan-out queue and service | `fanout` (Queue) → `fanworker` (4 instances × 4, 40 ms) |
+| Timeline storage | `timelines` (Sharded DB, 8 shards) |
 
-### 簡化了什麼
+### What is simplified
 
-- 這個範例沒有「一則推文寫 N 次」的放大，用 worker 的 40 ms 處理時間代表「一則推文要寫到很多人的時間軸」。要看真的扇出，在 `fanworker → timelines` 那條線設 `fanout`。
-- 沒有名人和一般帳號的混合策略。
-- 發文和讀時間軸一起變 4 倍；真實的大事件主要是發文暴增。
+- This example has no "one tweet written N times" amplification; the worker's 40 ms processing time stands for "one tweet is written to many timelines". To see a real fan-out, set `fanout` on the `fanworker → timelines` edge.
+- No mixed strategy for celebrities and ordinary accounts.
+- Posting and timeline reads both go 4×; in a real big event it is mostly posting that spikes.
 
-### 情境顯示什麼
+### What the scenario shows
 
 ```
-請求：送出 150,475，成功 150,475，失敗 0（錯誤率 0.00%）
-成功請求的延遲（ms）：平均 45.9，p50 44.9，p95 52.1，p99 57.5
-非同步工作（進佇列到處理完）：14,924 件，p50 3368 ms，p99 9576 ms
-fanout     平均積壓 1,001 則
-fanworker  271.35 rps  忙碌 75%
-瓶頸：擴散 worker（4 台都很忙）在第 22 秒前後滿載。
+Requests: 150,475 offered, 150,475 ok, 0 failed (error rate 0.00%)
+Latency of successful requests (ms): mean 45.9, p50 44.9, p95 52.1, p99 57.5
+Async jobs (queued to done): 14,924 jobs, p50 3368 ms, p99 9576 ms
+fanout     average backlog 1,001 messages
+fanworker  271.35 rps  busy 75%
+Bottleneck: Fan-out worker (4 instances all busy) is saturated around second 22.
 ```
 
-讀時間軸的人完全沒感覺（p99 57.5 ms）。但發文後，追蹤者要等中位數 3.4 秒、p99 9.6 秒才看得到。
+People reading timelines notice nothing (p99 57.5 ms). But after a post, followers wait 3.4 seconds at the median and 9.6 seconds at p99 before they see it.
 
-### 試試看
+### Try it
 
-- 把 `fanworker.instances` 改成 `8`：非同步延遲 p99 從 9,576 降到 186 ms，worker 最忙 92%。
-- 把 `fanworker.serviceMs` 改成 `200`（模擬名人：一則推文要寫給更多人）：看佇列在突波結束後要多久才消化完。
+- Set `fanworker.instances` to `8`: the async delay p99 drops from 9,576 to 186 ms, and the worker peaks at 92%.
+- Set `fanworker.serviceMs` to `200` (a celebrity: one tweet goes to many more people): see how long the queue takes to drain after the spike.
 
 ---
 
-## 缺的元件
+## Missing components
 
-下面這些課題，模擬器目前沒有對應的元件或參數，所以沒有做進範例，或只做了近似。（這份清單以前還有 request coalescing、Memcache lease、每個使用者的限流桶和並行數限制、依重要程度降載、fan-out 倍數、at-least-once 重送；這些現在都有了，見 `cache-lease`、`tenant-limits`、`priority-shedding`、`async-reliable` 範例和連線的 `fanout`。）
+The simulator has no component or parameter for the topics below yet, so they are left out of the examples or only approximated. (This list used to include request coalescing, Memcache leases, per-user rate limit buckets and concurrency limits, load shedding by priority, fan-out multipliers and at-least-once redelivery; all of these exist now, see the `cache-lease`, `tenant-limits`, `priority-shedding` and `async-reliable` examples and the edge `fanout`.)
 
-| 課題 | 出現在 | 缺什麼 |
+| Topic | Appears in | What is missing |
 |---|---|---|
-| 依 key 路由到服務實例 | Discord、Uber（Ringpop） | Load Balancer 的一致性雜湊策略，以及「有狀態、依 key 分配的服務」。 |
-| Stale-while-revalidate | Instagram | 快取過期時先回舊值，背景再補新值。 |
-| Idempotency（去重） | 付款 API（Stripe） | 重試時判斷「已經做過」並回傳上次的結果。 |
-| 被拒後自動再來／排隊頁 | Shopify | 用戶端的重試行為（被 429 後過一陣子再送），以及等候室的先來先服務。 |
-| CDN 容量和預先推送 | Netflix | CDN 的頻寬上限，以及命中率隨時間變化（例如情境事件改命中率）。 |
-| 地理查詢 | Uber | 「找附近的 key」這種跨分片的範圍查詢。 |
+| Routing by key to service instances | Discord, Uber (Ringpop) | A consistent hashing strategy for the Load Balancer, and a "stateful service assigned by key". |
+| Stale-while-revalidate | Instagram | Return the old value when the cache entry expires, and refresh it in the background. |
+| Idempotency (deduplication) | Payment APIs (Stripe) | On a retry, recognize "already done" and return the previous result. |
+| Automatic retry after rejection / queue page | Shopify | Client retry behaviour (send again a while after a 429), and a first-come-first-served waiting room. |
+| CDN capacity and pre-positioning | Netflix | A CDN bandwidth limit, and a hit rate that changes over time (for example, a scenario event that changes it). |
+| Geo queries | Uber | Range queries across shards such as "find nearby keys". |

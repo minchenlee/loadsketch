@@ -1,116 +1,116 @@
-# 真實服務架構：Instagram、Uber、Netflix
+# Real service architectures: Instagram, Uber, Netflix
 
-這份文件說明範例瀏覽器「真實服務架構」分類裡的 3 個範例。它們和[概念範例](examples-saas.md)不同：概念範例只取一個重點，這 3 個把整套架構畫出來（14–17 個元件），再用一個情境看故障怎麼在元件之間擴散。
+This file explains the 3 examples in the "Real service architectures" category of the example browser. They differ from the [concept examples](examples-saas.md): a concept example takes one point, while these 3 draw the whole architecture (14–17 components) and use one scenario to show how a failure spreads between components.
 
-| 範例 | 年份 | 元件 | 情境 | 情境結果 | 改了什麼之後 |
+| Example | Year | Components | Scenario | Scenario result | After the change |
 |---|---|---|---|---|---|
-| [`saas-instagram`](#instagram-2011) | 2011 | 16 | 部署時重啟 3 台 Memcached，回來是冷的 | 錯誤 7.30%，p99 853 ms | PostgreSQL 連線 2：錯誤 0% |
-| [`saas-uber`](#uber-2015) | 2015 | 14 | 流量爬到 3 倍，一台地理索引副本變慢 5 倍 | 失敗 3,403 個（0.79%） | 最大可接受延遲 500 ms：失敗約 50 個 |
-| [`saas-netflix`](#netflix-2016) | 2016 | 17 | Chaos Kong：關掉 us-east 60 秒 | 錯誤 9.15%，瀏覽 API 失敗 27.5% | 降級回應＋TTL 5 秒＋推薦 4 台：錯誤 1.9% |
+| [`saas-instagram`](#instagram-2011) | 2011 | 16 | A deploy restarts 3 Memcached nodes, which come back cold | 7.30% errors, p99 853 ms | PostgreSQL connections 2: 0% errors |
+| [`saas-uber`](#uber-2015) | 2015 | 14 | Traffic climbs to 3×, one geo index replica gets 5× slower | 3,403 failures (0.79%) | Max acceptable lag 500 ms: about 50 failures |
+| [`saas-netflix`](#netflix-2016) | 2016 | 17 | Chaos Kong: us-east off for 60 seconds | 9.15% errors, 27.5% of browse API calls fail | Fallback + TTL 5 s + 4 recommendation machines: 1.9% errors |
 
-先講清楚兩件事：
+Two things first:
 
-- 元件和連線照公開資料畫，但台數、rps、毫秒是縮小值，讓模擬在筆電上幾秒內跑完。
-- 每個範例的「簡化」便利貼寫了哪些部分沒有模擬。
+- Components and edges are drawn from public sources, but machine counts, rps and milliseconds are scaled down so a run finishes in a few seconds on a laptop.
+- Each example's "Simplified" sticky note says which parts are not simulated.
 
-執行方法：
+To run one:
 
 ```sh
 node cli/loadsketch.ts run examples/designs/saas-netflix.json --scenario examples/scenarios/saas-netflix.json
 ```
 
-下面的數字都是種子 1。在 app 裡，「試試看」便利貼有同樣的步驟。
+All numbers below use seed 1. In the app, the "Try it" sticky note has the same steps.
 
 ---
 
 ## Instagram 2011
 
-檔案：`saas-instagram.json`，情境「部署時第 30 秒重啟 3 台 Memcached，回來是冷的」（3,000 rps，90 秒）。App 的請求依 API 分：feed 81%、地理搜尋 9%、上傳 10%；「載入照片」的使用者只走 CloudFront。
+File: `saas-instagram.json`, scenario "A deploy restarts 3 Memcached nodes at second 30, and they come back cold" (3,000 rps, 90 seconds). App requests are split by API: feed 81%, geo search 9%, upload 10%; "load photo" users go only through CloudFront.
 
-### 架構
+### Architecture
 
-App → Route53 → Amazon ELB（終結 SSL）→ NGINX → 一組 Django。Django 依 API 呼叫不同的下游：feed 查 Memcached、PostgreSQL、Redis；地理搜尋查 Solr；上傳寫 PostgreSQL、S3，再丟進 Gearman。資料在 12 個分片的 PostgreSQL，前面是 6 台 Memcached；Redis 存 feed 和 session；地理搜尋用 Solr；照片在 S3＋CloudFront；分享和 fan-out 丟進 Gearman，由 Python worker 處理。
+App → Route53 → Amazon ELB (terminates SSL) → NGINX → a pool of Django. Django calls different downstreams per API: feed reads Memcached, PostgreSQL and Redis; geo search queries Solr; upload writes PostgreSQL and S3, then queues work in Gearman. Data lives in PostgreSQL with 12 shards, behind 6 Memcached nodes; Redis holds feeds and sessions; geo search uses Solr; photos are in S3 + CloudFront; sharing and fan-out go into Gearman and are handled by Python workers.
 
-來源：
+Sources:
 
-- Instagram Engineering, *What Powers Instagram: Hundreds of Instances, Dozens of Technologies*：<https://instagram-engineering.com/what-powers-instagram-hundreds-of-instances-dozens-of-technologies-adf2e22da2ad>
-- Instagram Engineering, *Sharding & IDs at Instagram*：<https://instagram-engineering.com/sharding-ids-at-instagram-1cf5a71e5a5c>
-- Nishtala et al., *Scaling Memcache at Facebook*（NSDI 2013，lease）：<https://www.usenix.org/conference/nsdi13/technical-sessions/presentation/nishtala>
+- Instagram Engineering, *What Powers Instagram: Hundreds of Instances, Dozens of Technologies*: <https://instagram-engineering.com/what-powers-instagram-hundreds-of-instances-dozens-of-technologies-adf2e22da2ad>
+- Instagram Engineering, *Sharding & IDs at Instagram*: <https://instagram-engineering.com/sharding-ids-at-instagram-1cf5a71e5a5c>
+- Nishtala et al., *Scaling Memcache at Facebook* (NSDI 2013, leases): <https://www.usenix.org/conference/nsdi13/technical-sessions/presentation/nishtala>
 
-### 情境顯示什麼
+### What the scenario shows
 
-不帶事件時沒有錯誤，命中率約 81%。第 30 秒一半的 Memcached 回來是空的：整段命中率掉到 66%，沒命中的讀取打到 PostgreSQL，分片滿載。Django 的執行緒都在等資料庫。錯誤率 7.30%，p99 853 ms。每個 API 分開看：feed 和上傳各失敗約 13%（上傳失敗 1,692 次），因為它們共用資料庫；地理搜尋走 Solr，沒有失敗，但 p99 也到約 0.9 秒，因為它和 feed 共用同一組 Django 執行緒。載入照片走 CloudFront，沒有受影響。
+Without events there are no errors and the hit rate is about 81%. At second 30 half of Memcached comes back empty: over the run the hit rate drops to 66%, the misses hit PostgreSQL, and the shards are saturated. Django's threads all wait on the database. The error rate is 7.30%, p99 853 ms. Per API: feed and upload each fail about 13% (1,692 failed uploads), because they share the database; geo search goes to Solr and doesn't fail, but its p99 also reaches about 0.9 seconds, because it shares the same Django threads as feed. Photo loads go through CloudFront and are not affected.
 
-### 試試看
+### Try it
 
-1. 把 PostgreSQL 的「連線數」改成 2（像加大 pgbouncer 連線池）：錯誤歸零。
-2. 改回 1，把 Memcached 的防擊穿改成 lease：沒有解決。錯誤降到約 3.9%，但 p99 拉長到約 1.8 秒。lease 解決「很多請求同時查同一個 key」；這裡是一半的快取都空了，各查各的 key，等 lease 的請求只是多佔住執行緒。
+1. Set PostgreSQL's "connections" to 2 (like a bigger pgbouncer pool): errors go to zero.
+2. Set it back to 1 and change Memcached's stampede protection to lease: that doesn't solve it. Errors drop to about 3.9%, but p99 stretches to about 1.8 seconds. A lease solves "many requests read the same key at once"; here half the cache is empty and each request reads its own key, so requests waiting on a lease only hold their threads longer.
 
 ---
 
 ## Uber 2015
 
-檔案：`saas-uber.json`，情境「跨年夜：流量爬到 3 倍，第 60 秒一台地理索引副本變慢 5 倍」（2,000 rps，90 秒，讀取 30%）。
+File: `saas-uber.json`, scenario "New Year's Eve: traffic climbs to 3×, and at second 60 one geo index replica gets 5× slower" (2,000 rps, 90 seconds, 30% reads).
 
-### 架構
+### Architecture
 
-司機和乘客 App → API 閘道。位置更新寫進依 S2 cell 分片的地理索引（8 個分片，各 2 個副本）。叫車時 DISCO 讀地理索引找附近的車，再問路線／ETA，透過 Supply 派單、Demand 記錄需求，狀態存 Riak。行程結束後的工作進佇列，由 post-trip worker 處理評分、email、付款。
+Driver and rider apps → API gateway. Location updates are written to a geo index sharded by S2 cell (8 shards, 2 replicas each). For a ride request, DISCO reads the geo index to find nearby cars, asks for route/ETA, dispatches through Supply, records the request in Demand, and keeps state in Riak. Work after a trip goes into a queue, and post-trip workers handle ratings, email and payment.
 
-來源：
+Sources:
 
-- High Scalability, *How Uber Scales Their Real-Time Market Platform*（Matt Ranney，QCon London 2015）：<https://highscalability.com/how-uber-scales-their-real-time-market-platform/>
-- InfoQ 演講影片：<https://www.infoq.com/presentations/uber-market-platform/>
-- Uber Engineering, *Ringpop*：<https://www.uber.com/blog/ringpop-open-source-nodejs-library/>
+- High Scalability, *How Uber Scales Their Real-Time Market Platform* (Matt Ranney, QCon London 2015): <https://highscalability.com/how-uber-scales-their-real-time-market-platform/>
+- InfoQ talk video: <https://www.infoq.com/presentations/uber-market-platform/>
+- Uber Engineering, *Ringpop*: <https://www.uber.com/blog/ringpop-open-source-nodejs-library/>
 
-### 情境顯示什麼
+### What the scenario shows
 
-流量到 3 倍時最忙的分片到約 92%。第 60 秒分片 0 的一台副本變慢 5 倍：它要回答讀取，也要套用所有複製過來的寫入，很快就跟不上。讀到它的請求逾時或被拒，失敗 3,403 個（0.79%）。
+At 3× traffic the busiest shard reaches about 92%. At second 60 one replica of shard 0 gets 5× slower: it has to answer reads and also apply every replicated write, and it soon falls behind. Requests that read from it time out or are rejected: 3,403 failures (0.79%).
 
-### 試試看
+### Try it
 
-1. 刪掉第 60 秒的事件，把分片數改成 16：最忙的分片降到約 50%。寫入量只能靠加分片分攤。
-2. 改回 8 個分片、副本改成 4：最忙的還是約 91%。加副本只分攤讀取。
-3. 放回事件，把地理索引的「最大可接受延遲」設成 500 ms：DISCO 跳過落後的副本，失敗降到約 50 個。
+1. Delete the event at second 60 and set the shard count to 16: the busiest shard drops to about 50%. Only more shards can spread the write load.
+2. Go back to 8 shards and set replicas to 4: the busiest is still about 91%. More replicas only spread reads.
+3. Put the event back and set the geo index's "max acceptable lag" to 500 ms: DISCO skips the lagging replica, and failures drop to about 50.
 
 ---
 
 ## Netflix 2016
 
-檔案：`saas-netflix.json`，情境「Chaos Kong：第 30 秒關掉 us-east 60 秒」（3,000 rps，120 秒，讀取 90%）。
+File: `saas-netflix.json`, scenario "Chaos Kong: us-east off for 60 seconds from second 30" (3,000 rps, 120 seconds, 90% reads).
 
-### 架構
+### Architecture
 
-影片串流（三分之二的流量）走 Open Connect，ISP 機房裡的快取沒命中才回 S3 母檔。瀏覽和播放前的 API 經 DNS 分到 us-east 或 us-west。每個區域有 Zuul → API 服務 → EVCache／Cassandra，推薦服務用 Hystrix 包起來。DNS 開了 failover：10 秒偵測，TTL 60 秒。
+Video streaming (two thirds of the traffic) goes through Open Connect; the caches in ISP data centers go back to the S3 masters only on a miss. Browse and pre-play APIs are split between us-east and us-west by DNS. Each region has Zuul → API service → EVCache/Cassandra, with the recommendation service wrapped in Hystrix. DNS failover is on: 10 seconds to detect, TTL 60 seconds.
 
-來源：
+Sources:
 
-- Netflix Tech Blog, *Caching for a Global Netflix*：<https://netflixtechblog.com/caching-for-a-global-netflix-7bcc457012f1>
-- Zuul wiki：<https://github.com/Netflix/zuul/wiki>
-- Hystrix wiki：<https://github.com/Netflix/Hystrix/wiki>
-- Open Connect：<https://openconnect.netflix.com/>
+- Netflix Tech Blog, *Caching for a Global Netflix*: <https://netflixtechblog.com/caching-for-a-global-netflix-7bcc457012f1>
+- Zuul wiki: <https://github.com/Netflix/zuul/wiki>
+- Hystrix wiki: <https://github.com/Netflix/Hystrix/wiki>
+- Open Connect: <https://openconnect.netflix.com/>
 
-### 情境顯示什麼
+### What the scenario shows
 
-不帶事件時錯誤率 0.02%。關掉 us-east 後，影片串流沒有失敗；瀏覽 API 失敗 27.5%，整段錯誤率 9.15%。失敗分三種：
+Without events the error rate is 0.02%. With us-east off, video streaming does not fail; 27.5% of browse API calls fail, and the error rate over the run is 9.15%. The failures are of three kinds:
 
-- 打到死區（18,160）：DNS 偵測要 10 秒，之後裝置的 DNS 快取還會送到 us-east，直到 TTL 過期。
-- 逾時（7,511）和保險絲跳開（4,577）：全部流量擠到 us-west，推薦服務滿載，超過 Hystrix 的 300 ms。
+- Sent to the dead region (18,160): DNS takes 10 seconds to detect, and after that devices' DNS caches still send to us-east until the TTL expires.
+- Timeouts (7,511) and open breakers (4,577): all traffic piles into us-west, the recommendation service is saturated, and it goes past Hystrix's 300 ms.
 
-### 試試看
+### Try it
 
-照順序改，每一步都保留前一步：
+Change these in order, keeping each previous step:
 
-| 步驟 | 錯誤率 | p99 | 說明 |
+| Step | Error rate | p99 | Notes |
 |---|---|---|---|
-| 原始情境 | 9.15% | 961 ms | |
-| 1. 兩條 API→Hystrix 連線打開「降級回應」 | 5.49% | 1,197 ms | 推薦失敗回預設清單，約 12,000 個降級回應 |
-| 2. DNS TTL 改成 5 秒 | 2.81% | 2,761 ms | 打到死區降到 6,194；流量更快搬到 us-west，排隊變長 |
-| 3. 兩區推薦服務改成 4 台 | 1.87% | 202 ms | 每區有能吃下全部流量的容量；剩下的是偵測那 10 秒 |
+| Original scenario | 9.15% | 961 ms | |
+| 1. Turn on "fallback" on both API→Hystrix edges | 5.49% | 1,197 ms | A failed recommendation returns a default list, about 12,000 fallback responses |
+| 2. Set the DNS TTL to 5 seconds | 2.81% | 2,761 ms | Requests to the dead region drop to 6,194; traffic moves to us-west sooner and queues grow |
+| 3. Set the recommendation service to 4 machines in both regions | 1.87% | 202 ms | Each region has the capacity to take all the traffic; what is left is the 10 seconds of detection |
 
-只改 TTL、不開降級回應，錯誤率是 9.95%，反而更糟：流量更快到 us-west，推薦服務更早滿載。
+Changing only the TTL, without fallback, gives a 9.95% error rate, which is worse: traffic reaches us-west sooner and the recommendation service saturates earlier.
 
-### 簡化了什麼
+### What is simplified
 
-- 只畫兩個區域（Netflix 是三個）。
-- EVCache 和 Cassandra 的跨區複製沒有模擬。切區時快取變冷造成的驚群模擬不了，這正是原文做跨區複製的原因。
-- 真實的切區是 Zuul 和 DNS 一起慢慢搬流量，這裡只有 DNS failover。
+- Only two regions are drawn (Netflix has three).
+- Cross-region replication of EVCache and Cassandra is not simulated. The thundering herd from caches going cold on a region switch can't be simulated, and that is exactly why the original article replicates across regions.
+- A real region evacuation moves traffic gradually with Zuul and DNS together; here there is only DNS failover.

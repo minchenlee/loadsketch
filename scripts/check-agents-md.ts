@@ -18,7 +18,7 @@ const lines = text.split('\n');
 const problems: string[] = [];
 const say = (line: number, msg: string) => problems.push(`${file}:${line}: ${msg}`);
 
-const REQUIRED = ['## 規則', '## 新增一種元件：要改的檔案', '## 改既有行為：在哪裡', '## English summary'];
+const REQUIRED = ['## Rules', '## Adding a component kind: files to change', '## Changing existing behaviour: where'];
 for (const h of REQUIRED) if (!lines.includes(h)) say(0, `missing section "${h}"`);
 
 const PATH_RE = /(?:^|[\s`(])((?:src|tests|e2e|scripts|cli|examples|docs|schema)\/[\w.\-/]*)/g;

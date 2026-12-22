@@ -138,7 +138,7 @@ npm run dev        # 模擬器：http://127.0.0.1:5317/app/　介紹頁：http:/
 - **沒有做的**：封包和頻寬、記憶體和 CPU 核心、資料的內容（它會數讀到舊資料和遺失的寫入，但不能告訴你資料對不對）、真實產品特有的行為。這裡的「資料庫」是一般的資料庫，不是 PostgreSQL。
 - **不要**拿一次執行的絕對數字去決定正式環境要開幾台。那要量真的系統。
 
-假設都寫在 [docs/model.md](docs/model.md)（英文摘要：[docs/model.en.md](docs/model.en.md)）。如果模擬結果和真實系統、公式或論文對不上，請[開一個 issue](https://github.com/minchenlee/loadsketch/issues/new?template=sim-vs-real.yml)。我不知道這個模型離正式環境有多遠，回報是它變準的方法。
+假設都寫在 [docs/model.md](docs/model.md)（英文）。如果模擬結果和真實系統、公式或論文對不上，請[開一個 issue](https://github.com/minchenlee/loadsketch/issues/new?template=sim-vs-real.yml)。我不知道這個模型離正式環境有多遠，回報是它變準的方法。
 
 ## 指令
 
@@ -210,7 +210,7 @@ npm run schema                             # 改了元件目錄後重新產生 s
 - `src/app/`：畫面（React Flow 畫布、檢視器、圖表）。
 - `cli/`：命令列工具。
 - `e2e/`：Playwright 畫面測試。
-- `docs/model.md`：模型怎麼算、假設是什麼。英文摘要在 `docs/model.en.md`。
+- `docs/model.md`：模型怎麼算、假設是什麼（英文）。
 - `src/site/`：介紹頁。上面會動的畫面是用 iframe 放進來的模擬器（`?embed=1`）。
 
 ## 設計
