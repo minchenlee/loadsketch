@@ -163,13 +163,16 @@ export function TopBar() {
       </Menu>
       {/* edits are kept in this browser as they are made; "not saved" only where the browser keeps nothing */}
       {dirty && (
-        <span
-          className={`sd-pill sd-desk shrink-0 whitespace-nowrap ${kept ? 'no-dot' : ''}`}
-          style={kept ? undefined : ({ '--pill': 'var(--warn)' } as React.CSSProperties)}
-          title={kept ? t('Your edits stay in this browser after a reload. To keep a file, use "Save as JSON".') : t('This browser keeps nothing: use "Save as JSON" before you close the page.')}
-          data-testid="kept"
-        >
-          {kept ? t('Kept in this browser') : t('Not saved')}
+        // edits that are kept need no word where the bar is short of room; the warning always shows
+        <span className={kept ? 'shrink-0 max-xl:hidden' : 'shrink-0'}>
+          <span
+            className={`sd-pill sd-desk whitespace-nowrap ${kept ? 'no-dot' : ''}`}
+            style={kept ? undefined : ({ '--pill': 'var(--warn)' } as React.CSSProperties)}
+            title={kept ? t('Your edits stay in this browser after a reload. To keep a file, use "Save as JSON".') : t('This browser keeps nothing: use "Save as JSON" before you close the page.')}
+            data-testid="kept"
+          >
+            {kept ? t('Kept in this browser') : t('Not saved')}
+          </span>
         </span>
       )}
       <div className="seg sd-desk ml-1 shrink-0" role="group" aria-label={t('Edit history')}>
