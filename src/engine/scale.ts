@@ -6,6 +6,7 @@
 
 import { instanceRoles, type Design, type DesignNode, type ScenarioEvent } from '../schema/design.ts';
 import { KINDS, fanoutApplies, resolveParams } from '../schema/kinds.ts';
+import type { EngineText } from './text.ts';
 
 /** About this many requests keep a run to a few seconds (≈ 125 000 requests per second of CPU). */
 export const SCALE_TARGET_REQUESTS = 300_000;
@@ -336,8 +337,8 @@ function mulEach(map: unknown, k: number, keys: Set<string>, skip: Set<string>):
 }
 
 const BOTH = new Set([...FLOW, ...NODE_QUEUE]);
-/** Fields whose numbers are not counts even though their names match (latency summaries keep their ms). */
-const KEEP = new Set(['latencyMs', 'asyncLatencyMs', 'theory', 'autoscale', 'function', 'scenario', 'scale']);
+/** Fields whose numbers are not counts even though their names match (latency summaries keep their ms; the arguments of a text are at full size already). */
+const KEEP = new Set(['latencyMs', 'asyncLatencyMs', 'theory', 'autoscale', 'function', 'scenario', 'scale', 'text', 'label']);
 /** A function's counts: environments and cold starts follow the traffic (1/k of it ran). */
 const FUNCTION_COUNTS = ['limit', 'provisioned', 'peakEnvs', 'endEnvs', 'coldStarts', 'throttles'] as const;
 
@@ -360,7 +361,7 @@ const runIndex = (ns: NodeScale, i: number): number => (ns.from && ns.to ? Math.
 /** The first design instance shown by run instance j. */
 const designIndex = (ns: NodeScale, j: number): number => (ns.from && ns.to ? Math.ceil((j * ns.from) / ns.to) : j);
 
-type Row = { idx: number; role?: string; avgQueue: number; started: number };
+type Row = { idx: number; role?: EngineText; avgQueue: number; started: number };
 
 /**
  * A result's counts at full size (in place; returns it). Per instance rows use the node's slot

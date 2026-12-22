@@ -6,7 +6,6 @@
 // can show the state at tView, not at the simulation's own (later) clock.
 
 import { Simulation } from '../engine/index.ts';
-import { setLang } from '../i18n/index.ts';
 import type { FromWorkerBody, Snapshot, ToWorker } from './protocol.ts';
 
 const TICK_MS = 33;
@@ -67,7 +66,7 @@ function frame(): void {
   // Too slow for this speed: hold the view back so it never passes what has been simulated.
   lagging = !sim.done && simT < tView + lookahead - 1;
   if (lagging) tView = Math.max(prev, simT - lookahead);
-  const timeline = sim.drainTimeline(timelineSent);
+  const timeline = sim.rawTimeline(timelineSent);
   timelineSent += timeline.length;
   post({
     type: 'frame',
@@ -106,11 +105,11 @@ function done(extraSnaps?: Snapshot[]): void {
   }
   if (!sim.done) sim.runUntil(Infinity);
   const windows = sim.drainWindows();
-  const timeline = sim.drainTimeline(timelineSent);
+  const timeline = sim.rawTimeline(timelineSent);
   timelineSent += timeline.length;
   sim.drainTraces();
   post({ type: 'frame', tView, endMs: sim.endMs, durationMs: sim.durationMs, speed, paused, lagging: false, finishing: false, scale: sim.scalePlan.k, snaps, windows, traces: [], timeline });
-  post({ type: 'result', result: sim.result(), tView });
+  post({ type: 'result', result: sim.rawResult(), tView });
   sim = null;
 }
 
@@ -149,7 +148,7 @@ function finishChunk(): void {
     tView = Math.min(simT, sim.durationMs);
     // Discard traces while skipping ahead so memory stays flat; clock and charts keep advancing.
     sim.drainTraces();
-    const timeline = sim.drainTimeline(timelineSent);
+    const timeline = sim.rawTimeline(timelineSent);
     timelineSent += timeline.length;
     post({
       type: 'frame',
@@ -182,7 +181,6 @@ self.onmessage = (ev: MessageEvent<ToWorker>) => {
     switch (m.type) {
       case 'start': {
         stopTimers();
-        setLang(m.lang);
         run = m.run ?? 0;
         speed = m.speed;
         paused = false;

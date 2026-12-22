@@ -7,6 +7,7 @@ import { useApp } from '../store.ts';
 import { toDesign } from '../convert.ts';
 import type { Design, Scenario } from '../../schema/design.ts';
 import { useCauseHidden } from './OnCall.tsx';
+import { FindFixButton } from './FindFix.tsx';
 import { PALETTE, fmtMs, fmtN, pct } from '../ui.ts';
 import { Chart, Spark, type SeriesSpec } from './Chart.tsx';
 import { SlaSummary } from './Sla.tsx';
@@ -103,6 +104,8 @@ export function Metrics() {
               <Kpi k={t('Failures/s')} v={last ? fmtN(lastFail / last.dt) : '–'} bad={lastFail > 0} spark={recent.map((w) => FAIL_REASONS.reduce((a, k) => a + w.fail[k], 0) / w.dt)} color="var(--bad)" />
               <Kpi k="p99" v={last?.latency.count ? fmtMs(last.latency.p99) : '–'} spark={recent.map((w) => (w.latency.count ? w.latency.p99 : null))} />
             </div>
+            {/* above the texts: the panel is short, and what is below scrolls */}
+            <FindFixButton className="mt-2 w-full shrink-0 justify-center" />
             {live.scale > 1 && (
               <div className="faint mt-1 text-[13px]" data-testid="scale-note" title={t('Traffic and capacity (slots per instance, queue limits, rate limits) are divided by {k}; processing times and time do not change. Requests, rps and errors are multiplied back by {k}.', { k: live.scale })}>
                 {t('Simulated at 1/{k}; numbers scaled back', { k: live.scale })}

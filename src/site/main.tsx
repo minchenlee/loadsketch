@@ -11,7 +11,9 @@ import { LangMenu } from '../app/components/LangMenu.tsx';
 import './site.css';
 import logoBlack from '../app/assets/logo-black.svg';
 import logoWhite from '../app/assets/logo-white.svg';
-import { getLocaleInfo, pickLang, setLang, t, tx, type Lang } from '../i18n/index.ts';
+import { getLocaleInfo, setLang, t, tx, type Lang } from '../i18n/index.ts';
+import { pageLang } from '../i18n/boot.ts';
+import { whenLoaded } from '../i18n/page.ts';
 import { REPO } from '../repo.ts';
 
 const APP = './app/';
@@ -20,17 +22,6 @@ const LEARN = './learn/';
 type Theme = 'light' | 'dark';
 
 /** The same order as the simulator: ?lang=, then the saved choice, then the browser language. */
-function initialLang(): Lang {
-  const q = new URLSearchParams(location.search).get('lang');
-  if (q) return pickLang(q);
-  try {
-    const saved = localStorage.getItem('loadsketch-lang');
-    if (saved) return pickLang(saved);
-  } catch {
-    /* private mode */
-  }
-  return pickLang(navigator.language);
-}
 const save = (key: string, value: string) => {
   try {
     localStorage.setItem(key, value);
@@ -452,16 +443,17 @@ Bottleneck: API server (3 instances all busy) is saturated around
 second 22 (busy 100% at that second, 1,497 queued).`;
 
 function Site() {
-  const [lang, setL] = useState<Lang>(initialLang);
+  const [lang, setL] = useState<Lang>(pageLang);
   const [theme, setTheme] = useState<Theme>(() => (document.documentElement.classList.contains('dark') ? 'dark' : 'light'));
   setLang(lang);
   useEffect(() => {
     document.documentElement.lang = getLocaleInfo(lang).htmlLang;
   }, [lang]);
-  const pickLanguage = (code: Lang) => {
-    save('loadsketch-lang', code);
-    setL(code);
-  };
+  const pickLanguage = (code: Lang) =>
+    whenLoaded(code, () => {
+      save('loadsketch-lang', code);
+      setL(code);
+    });
   const flipTheme = () => {
     const th: Theme = theme === 'dark' ? 'light' : 'dark';
     document.documentElement.classList.toggle('dark', th === 'dark');

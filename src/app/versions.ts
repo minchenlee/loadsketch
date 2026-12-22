@@ -6,18 +6,19 @@
 // are not pinned; a new run pushes out the oldest of those. Pinned versions are never pushed out.
 //
 // Pure functions: no React. Storage goes through a `Store` argument so tests can pass a fake one.
-import { FAIL_REASONS, type FailReason, type SimResult, type WindowStat } from '../engine/index.ts';
+import { FAIL_REASONS, type EngineText, type FailReason, type SimResult, type WindowStat } from '../engine/index.ts';
 import { DesignSchema, ScenarioSchema, type Design, type Scenario } from '../schema/design.ts';
 import { costOf } from '../learn/cost.ts';
 import { complexity } from '../learn/constraints.ts';
+import { say } from '../i18n/say.ts';
 
 export const VERSIONS_SCHEMA = 'loadsketch/versions@1';
 export const VERSIONS_KEY = 'loadsketch-versions';
 /** Versions that are not pinned: the newest this many are kept. */
 export const MAX_VERSIONS = 20;
 
-/** What a version shows without running again. */
-export interface VersionSummary {
+/** What a version shows without running again. `T`: its texts: a worker sends ids and arguments (EngineText), a version keeps strings. */
+export interface VersionSummary<T = string> {
   offered: number;
   ok: number;
   errorRate: number;
@@ -29,7 +30,7 @@ export interface VersionSummary {
   degraded?: number;
   costPerMonth: number;
   complexity: number;
-  bottleneck: { node: string; label: string; why: string } | null;
+  bottleneck: { node: string; label: T; why: T } | null;
   /** Simulated at 1/scale (absent: full size). */
   scale?: number;
 }
@@ -51,11 +52,11 @@ export interface VersionFile {
 }
 
 /** The summary of a finished run. */
-export function summarize(design: Design, result: SimResult, windows: WindowStat[]): VersionSummary {
+export function summarize<T extends EngineText = string>(design: Design, result: SimResult<T>, windows: WindowStat[]): VersionSummary<T> {
   const s = result.summary;
   const fail: Partial<Record<FailReason, number>> = {};
   for (const k of FAIL_REASONS) if (s.fail[k]) fail[k] = s.fail[k];
-  const out: VersionSummary = {
+  const out: VersionSummary<T> = {
     offered: s.offered,
     ok: s.ok,
     errorRate: s.errorRate,
@@ -71,6 +72,12 @@ export function summarize(design: Design, result: SimResult, windows: WindowStat
   if (result.scale && result.scale > 1) out.scale = result.scale;
   return out;
 }
+
+/** A summary from a worker, in the page's language. */
+export const saySummary = (s: VersionSummary<EngineText>): VersionSummary => ({
+  ...s,
+  bottleneck: s.bottleneck && { ...s.bottleneck, label: say(s.bottleneck.label), why: say(s.bottleneck.why) },
+});
 
 /** Same design and same scenario: the run gives the same result. */
 export function sameRun(a: Pick<Version, 'design' | 'scenario'>, b: Pick<Version, 'design' | 'scenario'>): boolean {
