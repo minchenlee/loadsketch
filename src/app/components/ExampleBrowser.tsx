@@ -9,6 +9,9 @@ import { t } from '../../i18n/index.ts';
 
 const ALL = 'all';
 
+/** A line about an example. A lesson's description gives its answer away: the lesson's intro instead. */
+export const aboutExample = (k: string): string => (LESSONS[k] ? t(LESSONS[k].intro) : EXAMPLES[k].description ? t(EXAMPLES[k].description!) : '');
+
 export function ExampleBrowser({ onClose }: { onClose: () => void }) {
   const [closing, close] = useExit(onClose);
   const loadExample = useApp((s) => s.loadExample);
@@ -26,8 +29,7 @@ export function ExampleBrowser({ onClose }: { onClose: () => void }) {
     return () => window.removeEventListener('keydown', onKey);
   }, [close]);
 
-  // a lesson's description gives its answer away: the card shows the lesson's intro instead
-  const about = (k: string) => (LESSONS[k] ? t(LESSONS[k].intro) : EXAMPLES[k].description ? t(EXAMPLES[k].description!) : '');
+  const about = aboutExample;
   const needle = q.trim().toLowerCase();
   const shown = needle
     ? cats.flatMap((c) => c.examples).filter((k) => `${t(EXAMPLES[k].name)} ${about(k)} ${k}`.toLowerCase().includes(needle))

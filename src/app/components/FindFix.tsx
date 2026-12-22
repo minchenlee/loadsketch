@@ -204,7 +204,7 @@ function Card({ x, report, run, applied, canApply, onApply, onCompare }: { x: Tr
       </div>
       <div className="mt-2 flex flex-wrap gap-2">
         <button className="btn btn-primary" onClick={onApply} disabled={!canApply || applied} data-testid="find-fix-apply">
-          {applied ? <CircleCheck size={14} /> : <Play size={14} />} {applied ? t('On the canvas') : t('Apply and run')}
+          {applied ? <CircleCheck size={14} /> : <Play size={14} />} {applied ? t('On the canvas@@applied') : t('Apply and run')}
         </button>
         <button className="btn" onClick={onCompare} data-testid="find-fix-compare">
           <Columns2 size={14} /> {t('Compare')}

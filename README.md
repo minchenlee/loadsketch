@@ -144,7 +144,10 @@ The CLI prints Chinese by default; use `--lang en` or `LOADSKETCH_LANG=en` for E
 
 ## Using the simulator
 
-- Drag a component from the left onto the canvas. Drag from the point on the right of a card to the left of another card to connect them.
+- Click components on the left one after another: each is connected to the one before it. Or drag one onto the canvas.
+- Drag from the point on the right of a card to another card to connect them, or let go over empty space to pick a new component.
+- Press **⌘K** (Ctrl+K) to find anything: components, examples, lessons, scenarios and actions. **⌘Enter** runs, **⌘D** duplicates, **⌘S** saves the design as JSON.
+- Your edits stay in this browser: a reload keeps them, and the file menu lists your recent designs.
 - Click a component or a connection to change its parameters on the right.
 - Pick a scenario and a speed at the bottom, then press **Run**. The dots on a connection are requests: blue is a read, orange is a write, red is a failure. At 1× speed or slower you see single requests.
 - **Skip to end** computes the whole run at once.

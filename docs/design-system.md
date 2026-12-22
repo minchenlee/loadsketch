@@ -44,6 +44,7 @@ Token 定義在 `src/app/index.css` 的 `:root` 和 `:root.dark`。顏色值跟�
 | 浮在畫布上的其他卡片和按鈕（設計檢查；快取接資料庫時的 read-through 提示：桌面版在畫布下方，手機版在畫布上方，避開執行卡片和抽屜） | `.card.sd-over`、`.btn.sd-over` | 從左上角彈出 |
 | 畫布的縮放按鈕 | `.react-flow__controls` | |
 | 下拉選單和動作選單 | `.sd-menu` | |
+| Messages on the canvas (errors, notices, the read-through hint) | `.card.sd-over` in the `Messages` stack of `src/app/components/Canvas.tsx` | One stack: bottom of the canvas, on a phone its top. An error is shown in full, never cut, with a button to its cause |
 | 圖表的 hover 提示框 | `.sd-tip` | |
 | 對話框 | `.sd-backdrop` 包 `.sd-dialog` | 遮罩模糊後面的 app；對話框是厚玻璃 |
 
