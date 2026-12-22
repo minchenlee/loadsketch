@@ -46,6 +46,8 @@ interface ConstraintState {
   start: (id: string) => void;
   /** Put the brief's reference design on the canvas. */
   reference: () => void;
+  /** Goes on with a problem whose design was just put back on the canvas (session.ts). */
+  resume: (id: string, peeked: boolean) => void;
   record: (id: string, score: number) => void;
   quit: () => void;
 }
@@ -83,6 +85,9 @@ export const useConstraints = create<ConstraintState>((set, get) => ({
     set({ loads: app.loads + 1, peeked: true });
     app.load(build(), build);
     app.setScenario(structuredClone(b.scenario));
+  },
+  resume: (id, peeked) => {
+    if (BRIEF_BY_ID[id] || PROBLEM_BY_ID[id]) set({ id, loads: useApp.getState().loads, peeked });
   },
   record: (id, score) => {
     const best = get().best;

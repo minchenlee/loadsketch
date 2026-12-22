@@ -2,7 +2,7 @@
 // Machines cost per hour; managed parts cost per million requests; traffic to users costs per GB.
 // Pure functions: no React, no DOM.
 import { tx } from '../i18n/index.ts';
-import type { SimResult, WindowStat } from '../engine/index.ts';
+import type { EngineText, SimResult, WindowStat } from '../engine/index.ts';
 import { edgeId, type Design, type DesignNode } from '../schema/design.ts';
 import { CUSTOM_KIND, resolveParams } from '../schema/kinds.ts';
 
@@ -71,7 +71,7 @@ export function size(n: Pick<DesignNode, 'kind' | 'params'>): number {
  * Machines of a node. An autoscaled node counts its average number serving in the run (scaled to
  * the design's size when the run had fewer), or its starting number without a run.
  */
-export function machines(n: Pick<DesignNode, 'id' | 'kind' | 'params'>, run?: { result: SimResult; windows: WindowStat[] }): number {
+export function machines(n: Pick<DesignNode, 'id' | 'kind' | 'params'>, run?: { result: SimResult<EngineText>; windows: WindowStat[] }): number {
   const p = resolveParams(n.kind, n.params);
   if (n.kind === 'database') return 1 + num(p.replicas);
   if (n.kind === 'sharded_db') return num(p.shards, 1) * (1 + num(p.replicas));
@@ -87,7 +87,7 @@ export function machines(n: Pick<DesignNode, 'id' | 'kind' | 'params'>, run?: { 
 const money = (x: number) => Math.round(x * 1e6) / 1e6;
 
 /** What the design costs; with a run, its request prices too (at the run's average rates). */
-export function costOf(design: Design, run?: { result: SimResult; windows: WindowStat[] }): Cost {
+export function costOf(design: Design, run?: { result: SimResult<EngineText>; windows: WindowStat[] }): Cost {
   const items: CostItem[] = [];
   const secs = run ? Math.max(1e-9, run.result.measuredToS - run.result.measuredFromS) : 0;
   /** Millions per hour of a count measured over the run. */

@@ -682,7 +682,7 @@ test('undo review fixes', async ({ page }) => {
   expect((await st()).dirty).toBe(true);
   await page.evaluate(() => (window as unknown as { __loadsketch: { getState(): St } }).__loadsketch.getState().undo());
   expect((await st()).dirty).toBe(false);
-  await expect(page.getByText('未儲存')).toHaveCount(0);
+  await expect(page.getByTestId('kept')).toHaveCount(0);
   // a language change drops the history (it holds text in the old language)
   await page.evaluate(() => (window as unknown as { __loadsketch: { getState(): St } }).__loadsketch.getState().updateNode('api', { params: { instances: 8 } }));
   expect((await st()).past).toBe(1);
@@ -707,7 +707,7 @@ test('undo after a save: only the saved canvas is clean', async ({ page }) => {
   expect(await dirty()).toBe(false);
   await act('undo');
   expect(await dirty()).toBe(true);
-  await expect(page.getByText('未儲存')).toBeVisible();
+  await expect(page.getByTestId('kept')).toHaveText('已保留在瀏覽器');
   await act('redo');
   expect(await dirty()).toBe(false);
   // an edit of the same field right after the save is its own step: undo comes back to the saved canvas
@@ -853,7 +853,7 @@ test('the charts share one cursor: pointing at a time in one shows the line and 
   // the big chart in the dialog stands alone: it does not move the cursors behind it
   await page.getByTestId('chart-util-expand').click();
   await expect(page.getByTestId('chart-util-big')).toBeVisible();
-  await page.waitForFunction(() => document.getAnimations().every((a) => !String((a.effect as KeyframeEffect | null)?.pseudoElement ?? '').startsWith('::view-transition')));
+  await morphed(page);
   const big = (await page.getByTestId('chart-util-big').locator('.u-over').boundingBox())!;
   await page.mouse.move(big.x + big.width * 0.5, big.y + big.height * 0.5);
   await expect(page.getByTestId('chart-util-big-tip')).toBeVisible();
@@ -902,6 +902,9 @@ test('design text in the side panel: steps as a list, sources as short links', a
   await page.screenshot({ path: join(SHOTS, 'design-text.png') });
 });
 
+/** The morph of a chart is over. Its animations start a moment after the click, so having none does not say it is. */
+const morphed = (page: Page) => page.waitForFunction(() => !(document as Document & { activeViewTransition?: unknown }).activeViewTransition);
+
 test('a chart opens big in a dialog and closes again', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto('/app/?example=saas-uber&speed=1&autorun=1&theme=dark');
@@ -928,7 +931,7 @@ test('a chart opens big in a dialog and closes again', async ({ page }) => {
   // the big chart has the hover values too
   const over = (await big.locator('.u-over').boundingBox())!;
   // the morph is over before the pointer reaches the page again
-  await page.waitForFunction(() => document.getAnimations().every((a) => !String((a.effect as KeyframeEffect | null)?.pseudoElement ?? '').startsWith('::view-transition')));
+  await morphed(page);
   await page.mouse.move(over.x + over.width * 0.6, over.y + over.height * 0.5);
   await expect(page.getByTestId('chart-util-big-tip')).toBeVisible();
   // every series name fits inside the card: the legend wraps
@@ -944,7 +947,7 @@ test('a chart opens big in a dialog and closes again', async ({ page }) => {
   await expect(page.getByRole('dialog')).toBeHidden();
   await page.getByTestId('chart-latency-expand').click();
   // during the morph a click lands on the transition, not on the backdrop
-  await page.waitForFunction(() => document.getAnimations().every((a) => !String((a.effect as KeyframeEffect | null)?.pseudoElement ?? '').startsWith('::view-transition')));
+  await morphed(page);
   await page.mouse.click(8, 8);
   await expect(page.getByRole('dialog')).toBeHidden();
 });
@@ -1708,6 +1711,7 @@ test('practice: the dialog holds the keyboard; the problem in progress resumes; 
   page.on('pageerror', (e) => errors.push(e.message));
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto('/app/?example=three-tier&scenario=steady');
+  await expect(page.getByTestId('run')).toBeVisible();
   type S = { panels: { left: boolean }; doc: { name: string }; updateNode(id: string, p: { label: string }): void; loadExample(n: string): void; nodes: { id: string; data: { node: { label?: string } } }[] };
   const st = <T,>(fn: (s: S) => T) => page.evaluate(`(${fn.toString()})(window.__loadsketch.getState())`) as Promise<T>;
   // while the dialog is open the app behind takes no shortcuts
@@ -2522,6 +2526,11 @@ test('the narrowest wide layout (941 px): the top bar and the run bar fit', asyn
     const b = (await page.getByTestId(id).boundingBox())!;
     expect(b.x + b.width, id).toBeLessThanOrEqual(941);
   }
+  // an edited design has a word about its state in the bar: not where it would push the menu out
+  await page.locator('aside [data-kind="cache"]').first().click();
+  await expect(page.getByTestId('undo')).toBeEnabled();
+  const more = (await page.getByTestId('more-menu').boundingBox())!;
+  expect(more.x + more.width).toBeLessThanOrEqual(941);
 });
 
 test.describe('compare on a phone', () => {

@@ -9,6 +9,7 @@ import { Metrics } from './components/Metrics.tsx';
 import { Palette } from './components/Palette.tsx';
 import { RunBar } from './components/RunBar.tsx';
 import { FindLimitPanel } from './components/FindLimit.tsx';
+import { FindFixPanel } from './components/FindFix.tsx';
 import { Slide } from './components/Slide.tsx';
 import { TopBar } from './components/TopBar.tsx';
 import { SCENARIOS, SPEEDS, useApp } from './store.ts';
@@ -20,6 +21,9 @@ import { PhoneDrawer, PhoneTabs } from './components/Phone.tsx';
 import { CompareHost } from './components/Compare.tsx';
 import { isPhone, sheetOf, usePhone } from './phone.ts';
 import { useCourseBridge } from './courseBridge.ts';
+import { offerLast, restoreAfterReload } from './session.ts';
+import { openFind, runOrFinish, saveDesign } from './actions.ts';
+import { QuickFind } from './components/QuickFind.tsx';
 
 /**
  * Open the design and scenario of a share link (#s=…). A comparison link (#c=…) puts the baseline
@@ -43,16 +47,24 @@ async function openShared(): Promise<boolean> {
 // URL options, for sharing a state and for headless screenshots:
 //   ?example=three-tier&scenario=spike&speed=0.1&autorun=1&theme=dark&select=api
 // A share link (#s=…) holds a whole design and scenario: it wins over ?example and ?scenario.
+// The answer of the first effect: React's strict mode runs it twice, and the second must not ask again.
+let restored: boolean | undefined;
+/** A link pasted into this tab changes only the hash: no reload. */
+function listen() {
+  const onHash = () => void openShared();
+  window.addEventListener('hashchange', onHash);
+  return () => window.removeEventListener('hashchange', onHash);
+}
 function useUrlOptions() {
   useEffect(() => {
     const q = new URLSearchParams(location.search);
     const st = useApp.getState();
+    // a reload keeps what was being edited (session.ts), whatever the address opened first
+    if ((restored ??= restoreAfterReload())) return listen();
     st.loadExample(q.get('example') ?? 'three-tier');
     const sc = q.get('scenario');
     if (sc && SCENARIOS[sc]) st.setScenario(structuredClone(SCENARIOS[sc]));
-    // a link pasted into this tab changes only the hash: no reload
-    const onHash = () => void openShared();
-    window.addEventListener('hashchange', onHash);
+    if (!q.get('example') && !sc && !isShareHash(location.hash)) offerLast();
     void openShared().then((shared) => {
       if (shared && q.get('autorun')) setTimeout(() => useApp.getState().run(), 300);
     });
@@ -63,7 +75,7 @@ function useUrlOptions() {
       useApp.setState({ selected: { type: 'node', id: sel }, nodes: useApp.getState().nodes.map((n) => ({ ...n, selected: n.id === sel })) });
     }
     if (q.get('autorun') && !isShareHash(location.hash)) setTimeout(() => useApp.getState().run(), 300);
-    return () => window.removeEventListener('hashchange', onHash);
+    return listen();
   }, []);
 }
 
@@ -143,6 +155,31 @@ function useUndoKeys() {
   }, []);
 }
 
+/**
+ * What people do most, without the mouse: ⌘K find anything, ⌘↵ run (during a run: skip to the end),
+ * ⌘S save as JSON, ⌘D duplicate (Ctrl outside macOS). Listed in "Find anything" (ui.ts KEYS).
+ */
+function useActionKeys() {
+  useEffect(() => {
+    if (EMBED) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (!(IS_MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) || e.altKey || e.shiftKey) return;
+      const el = e.target as HTMLElement | null;
+      const typing = !!el && (el.isContentEditable || /^(INPUT|TEXTAREA)$/.test(el.tagName));
+      const act = e.code === 'KeyK' ? () => openFind() : e.key === 'Enter' ? runOrFinish : e.code === 'KeyS' ? saveDesign : e.code === 'KeyD' && !typing ? useApp.getState().duplicate : null;
+      if (!act) return;
+      // also with a dialog open: the browser must not take the key (Ctrl+S saves the page)
+      e.preventDefault();
+      if (modalOpen() || e.repeat) return;
+      // a field that is being typed in takes its value first
+      if (typing) el.blur();
+      act();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, []);
+}
+
 // Test hook: headless tests read the store through window.__loadsketch.
 (window as unknown as { __loadsketch: typeof useApp }).__loadsketch = useApp;
 
@@ -150,6 +187,7 @@ export function App() {
   useUrlOptions();
   usePanelKeys();
   useUndoKeys();
+  useActionKeys();
   useLoop();
   useCourseBridge();
   // Remounted when the language changes, so every text is made again; the hooks above stay.
@@ -164,6 +202,7 @@ function Shell() {
   const phone = usePhone() && (!EMBED || EMBED.phone);
   const drawer = useApp(sheetOf);
   const limitOpen = useApp((s) => s.limitOpen);
+  const fixOpen = useApp((s) => s.fixOpen);
   // a phone: the canvas alone, with the panels in drawers that come up from the bottom
   if (phone)
     return (
@@ -185,6 +224,7 @@ function Shell() {
           <ConstraintJudge />
           <PhoneTabs />
           <CompareHost />
+          <QuickFind />
         </div>
       </ReactFlowProvider>
     );
@@ -208,8 +248,11 @@ function Shell() {
           <Slide open={limitOpen} axis="x">
             <FindLimitPanel />
           </Slide>
-          {/* the find-limit panel takes the right panel's place while it is open, so the canvas keeps its width (the saved panel choice does not change) */}
-          <Slide open={panels.right && !limitOpen} axis="x">
+          <Slide open={fixOpen} axis="x">
+            <FindFixPanel />
+          </Slide>
+          {/* the find-limit or find-a-fix panel takes the right panel's place while it is open, so the canvas keeps its width (the saved panel choice does not change) */}
+          <Slide open={panels.right && !limitOpen && !fixOpen} axis="x">
             <Inspector />
           </Slide>
         </div>
@@ -218,6 +261,7 @@ function Shell() {
           <Metrics />
         </Slide>
         <CompareHost />
+        <QuickFind />
       </div>
     </ReactFlowProvider>
   );

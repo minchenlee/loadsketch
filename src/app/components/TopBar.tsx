@@ -1,8 +1,8 @@
 import { useRef, useState } from 'react';
-import { BookOpen, Check, ChevronDown, ClipboardPaste, Download, Ellipsis, Dumbbell, FileInput, GraduationCap, Link2, Redo2, Undo2, FilePlus2, FolderOpen, Moon, PanelBottom, PanelLeft, PanelRight, Sun } from 'lucide-react';
+import { BookOpen, Check, ChevronDown, ClipboardPaste, Download, Ellipsis, Dumbbell, FileInput, GraduationCap, History, Link2, Redo2, Undo2, FilePlus2, FolderOpen, Moon, PanelBottom, PanelLeft, PanelRight, Sun, Trash2 } from 'lucide-react';
 import logoBlack from '../assets/logo-black.svg';
 import logoWhite from '../assets/logo-white.svg';
-import { DESIGN_SCHEMA, parseDesign } from '../../schema/design.ts';
+import { parseDesign } from '../../schema/design.ts';
 import { EMBEDDED, useApp, type Panels } from '../store.ts';
 import { REPO } from '../../repo.ts';
 import { GithubMark } from './GithubMark.tsx';
@@ -12,15 +12,14 @@ import { PracticeDialog } from './Practice.tsx';
 import { PasteDesign } from './PasteDesign.tsx';
 import { Menu, type MenuItem } from './Menu.tsx';
 import { langItems } from './LangMenu.tsx';
-import { encodeShare, SHARE_WARN_CHARS } from '../share.ts';
-import { IS_MAC, SHORTCUT } from '../ui.ts';
+import { COURSE_URL, newDesign, OPEN_FILE_ID, openDialog, openFile, saveDesign, shareDesign, useDialogs } from '../actions.ts';
+import { ago, forgetDrafts, openDraft, useDrafts } from '../session.ts';
+import { notify } from '../notice.ts';
+import { KEYS, SHORTCUT } from '../ui.ts';
 import { t, tx } from '../../i18n/index.ts';
-import { usePhone } from '../phone.ts';
+import { isPhone, usePhone } from '../phone.ts';
 import { importMessage } from '../../i18n/importMessages.ts';
 import { importTerraform, PlanError, runChecks } from '../../import/terraform/index.ts';
-
-/** The course page (/learn/), next to the simulator's own /app/. */
-const COURSE_URL = '../learn/';
 
 const PANEL_BUTTONS: { key: keyof Panels; label: string; Icon: typeof PanelLeft }[] = [
   { key: 'left', label: tx('Component panel'), Icon: PanelLeft },
@@ -33,9 +32,8 @@ export function TopBar() {
   const dirty = useApp((s) => s.dirty);
   const theme = useApp((s) => s.theme);
   const load = useApp((s) => s.load);
-  const [browse, setBrowse] = useState(false);
-  const [practice, setPractice] = useState(false);
-  const exportText = useApp((s) => s.exportText);
+  const dialog = useDialogs((s) => s.open);
+  const closeDialog = () => openDialog(null);
   const setTheme = useApp((s) => s.setTheme);
   const lang = useApp((s) => s.lang);
   const setLang = useApp((s) => s.setLang);
@@ -45,37 +43,18 @@ export function TopBar() {
   const redo = useApp((s) => s.redo);
   const canUndo = useApp((s) => s.past.length > 0);
   const canRedo = useApp((s) => s.future.length > 0);
-  const file = useRef<HTMLInputElement>(null);
   const planFile = useRef<HTMLInputElement>(null);
   const [shared, setShared] = useState(false);
-  const [importing, setImporting] = useState(false);
-  const [pasting, setPasting] = useState(false);
+  const drafts = useDrafts((s) => s.list);
+  const draft = useDrafts((s) => s.id);
+  const kept = useDrafts((s) => s.kept);
 
-  // the link holds the design and the scenario; it goes to the clipboard, or to the address bar when
-  // the clipboard is not allowed
   const share = async () => {
-    const st = useApp.getState();
-    const hash = await encodeShare({ design: st.design(), scenario: st.scenario });
-    const url = `${location.origin}${location.pathname}#${hash}`;
-    if (url.length > SHARE_WARN_CHARS) useApp.setState({ error: t('The share link is long ({n} characters); some chat apps cut it. For a big design, share the file from "Save as JSON".', { n: url.length }) });
-    try {
-      await navigator.clipboard.writeText(url);
-    } catch {
-      history.replaceState(null, '', url);
-      useApp.setState({ error: t('Cannot write to the clipboard: the link is in the address bar, copy it from there.') });
-    }
+    if (!(await shareDesign())) return;
+    // a phone has no share button in its bar to say it on
+    if (isPhone()) return notify({ text: t('Link copied'), forMs: 4000 });
     setShared(true);
     setTimeout(() => setShared(false), 2000);
-  };
-
-  const save = () => {
-    const blob = new Blob([exportText()], { type: 'application/json' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `${doc.name.replace(/[\\/:*?"<>|]+/g, '-') || 'design'}.json`;
-    a.click();
-    URL.revokeObjectURL(a.href);
-    useApp.getState().markSaved();
   };
 
   const open = async (f: File) => {
@@ -125,16 +104,23 @@ export function TopBar() {
   const importExample = async (id: string) => {
     const p = EXAMPLE_PLANS.find((x) => x.id === id);
     if (!p) return;
-    setImporting(false);
+    closeDialog();
     importPlanJson(`${id}.plan.json`, await p.load());
   };
 
+  const recent = drafts.filter((d) => d.id !== draft).slice(0, 4);
   const fileItems: MenuItem[] = [
-    { label: t('New design'), icon: <FilePlus2 size={14} />, onSelect: () => load({ schema: DESIGN_SCHEMA, name: t('Untitled design'), nodes: [], edges: [] }), 'data-testid': 'new-design' },
-    { label: t('Open'), icon: <FolderOpen size={14} />, onSelect: () => file.current?.click() },
-    { label: t('Paste design JSON'), icon: <ClipboardPaste size={14} />, onSelect: () => setPasting(true), title: t('Change the design with an AI: copy a prompt for it, then paste its answer back; or paste a design JSON someone gave you'), 'data-testid': 'paste-design-open' },
-    { label: t('Import Terraform'), icon: <FileInput size={14} />, onSelect: () => setImporting(true), title: t('Turn a Terraform plan (the output of terraform show -json) into a design'), 'data-testid': 'import-terraform' },
-    { label: t('Save as JSON'), icon: <Download size={14} />, onSelect: save, sep: true, 'data-testid': 'save-json' },
+    { label: t('New design'), icon: <FilePlus2 size={14} />, onSelect: newDesign, 'data-testid': 'new-design' },
+    { label: t('Open'), icon: <FolderOpen size={14} />, onSelect: openFile },
+    { label: t('Paste design JSON'), icon: <ClipboardPaste size={14} />, onSelect: () => openDialog('paste'), title: t('Change the design with an AI: copy a prompt for it, then paste its answer back; or paste a design JSON someone gave you'), 'data-testid': 'paste-design-open' },
+    { label: t('Import Terraform'), icon: <FileInput size={14} />, onSelect: () => openDialog('terraform'), title: t('Turn a Terraform plan (the output of terraform show -json) into a design'), 'data-testid': 'import-terraform' },
+    { label: t('Save as JSON'), icon: <Download size={14} />, onSelect: saveDesign, title: KEYS.save, sep: true, 'data-testid': 'save-json' },
+    // what was edited before, kept in this browser (session.ts)
+    ...recent.map((d, i): MenuItem => ({
+      label: <span className="flex items-baseline gap-3"><span className="max-w-[260px] flex-1 truncate">{d.design.name}</span><span className="faint text-[13px]">{ago(d.at)}</span></span>,
+      icon: <History size={14} />, onSelect: () => void openDraft(d.id), title: t('Go on with this design: it is kept in this browser'), sep: i === 0, 'data-testid': 'recent-design',
+    })),
+    ...(recent.length ? [{ label: t('Forget recent designs'), icon: <Trash2 size={14} />, onSelect: forgetDrafts, 'data-testid': 'forget-recent' }] : []),
   ];
   const phone = usePhone();
   // a phone has no room for these in the bar: they are in the menu
@@ -175,22 +161,45 @@ export function TopBar() {
       <Menu items={fileItems} className="btn btn-quiet shrink-0 px-1.5" aria-label={t('File')} title={t('File')} data-testid="file-menu">
         <ChevronDown size={15} />
       </Menu>
-      {dirty && <span className="sd-pill sd-desk shrink-0 whitespace-nowrap" style={{ '--pill': 'var(--warn)' } as React.CSSProperties}>{t('Not saved')}</span>}
+      {/* edits are kept in this browser as they are made; "not saved" only where the browser keeps nothing */}
+      {dirty && (
+        // edits that are kept need no word where the bar is short of room; the warning always shows
+        <span className={kept ? 'shrink-0 max-xl:hidden' : 'shrink-0'}>
+          <span
+            className={`sd-pill sd-desk whitespace-nowrap ${kept ? 'no-dot' : ''}`}
+            style={kept ? undefined : ({ '--pill': 'var(--warn)' } as React.CSSProperties)}
+            title={kept ? t('Your edits stay in this browser after a reload. To keep a file, use "Save as JSON".') : t('This browser keeps nothing: use "Save as JSON" before you close the page.')}
+            data-testid="kept"
+          >
+            {kept ? t('Kept in this browser') : t('Not saved')}
+          </span>
+        </span>
+      )}
       <div className="seg sd-desk ml-1 shrink-0" role="group" aria-label={t('Edit history')}>
-        <button className="btn px-2" onClick={undo} disabled={!canUndo} aria-label={t('Undo')} title={t('Undo ({key})', { key: IS_MAC ? '⌘Z' : 'Ctrl+Z' })} data-testid="undo">
+        <button className="btn px-2" onClick={undo} disabled={!canUndo} aria-label={t('Undo')} title={t('Undo ({key})', { key: KEYS.undo })} data-testid="undo">
           <Undo2 size={15} />
         </button>
-        <button className="btn px-2" onClick={redo} disabled={!canRedo} aria-label={t('Redo')} title={t('Redo ({key})', { key: IS_MAC ? '⇧⌘Z' : 'Ctrl+Shift+Z' })} data-testid="redo">
+        <button className="btn px-2" onClick={redo} disabled={!canRedo} aria-label={t('Redo')} title={t('Redo ({key})', { key: KEYS.redo })} data-testid="redo">
           <Redo2 size={15} />
         </button>
       </div>
-      <input ref={file} type="file" accept=".json,application/json" hidden onChange={(e) => e.target.files?.[0] && open(e.target.files[0])} />
-      {pasting && <PasteDesign onClose={() => setPasting(false)} />}
-      {importing && (
+      <input
+        id={OPEN_FILE_ID}
+        type="file"
+        accept=".json,application/json"
+        hidden
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          e.target.value = '';
+          if (f) void open(f);
+        }}
+      />
+      {dialog === 'paste' && <PasteDesign onClose={closeDialog} />}
+      {dialog === 'terraform' && (
         <ImportTerraform
-          onClose={() => setImporting(false)}
+          onClose={closeDialog}
           onPick={() => {
-            setImporting(false);
+            closeDialog();
             planFile.current?.click();
           }}
           onExample={(id) => void importExample(id)}
@@ -209,14 +218,14 @@ export function TopBar() {
         }}
       />
       <div className="sd-bar-end ml-auto flex shrink-0 items-center gap-2">
-        <button className="btn btn-quiet" onClick={() => setBrowse(true)} aria-label={t('Examples')} data-testid="open-examples">
+        <button className="btn btn-quiet" onClick={() => openDialog('examples')} aria-label={t('Examples')} data-testid="open-examples">
           <BookOpen size={14} /> <span className="sd-desk">{t('Examples')}</span>
         </button>
-        {browse && <ExampleBrowser onClose={() => setBrowse(false)} />}
-        <button className="btn btn-quiet" onClick={() => setPractice(true)} title={t('Design briefs, constraint problems, on-call practice and your guess record')} aria-label={t('Practice')} data-testid="open-practice">
+        {dialog === 'examples' && <ExampleBrowser onClose={closeDialog} />}
+        <button className="btn btn-quiet" onClick={() => openDialog('practice')} title={t('Design briefs, constraint problems, on-call practice and your guess record')} aria-label={t('Practice')} data-testid="open-practice">
           <Dumbbell size={14} /> <span className="sd-desk">{t('Practice')}</span>
         </button>
-        {practice && <PracticeDialog onClose={() => setPractice(false)} />}
+        {dialog === 'practice' && <PracticeDialog onClose={closeDialog} />}
         {!EMBEDDED && (
           <a className="btn btn-quiet sd-desk" href={COURSE_URL} aria-label={t('Course')} title={t('Lessons: guess, run, read why, change the design')} data-testid="open-course">
             {/* the label only where the bar has room for a fourth one (docs/design-system.md section 6) */}

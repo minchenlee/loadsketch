@@ -8,6 +8,7 @@ import { Inspector } from './Inspector.tsx';
 import { Metrics } from './Metrics.tsx';
 import { Palette } from './Palette.tsx';
 import { FindLimitPanel } from './FindLimit.tsx';
+import { FindFixPanel } from './FindFix.tsx';
 import { t, tx } from '../../i18n/index.ts';
 
 const TABS: { key: Exclude<Drawer, null>; label: string; Icon: typeof Shapes }[] = [
@@ -34,9 +35,10 @@ export function PhoneTabs() {
 const closeAll = () => useApp.setState(closeSheet());
 
 export function PhoneDrawer() {
-  // the find-limit panel or a tab's drawer (sheetOf() in phone.ts)
+  // the find-limit panel, the find-a-fix panel or a tab's drawer (sheetOf() in phone.ts)
   const drawer = useApp(sheetOf);
   const limitOpen = useApp((s) => s.limitOpen);
+  const fixOpen = useApp((s) => s.fixOpen);
   // the panel stays in the drawer while it slides shut
   const shown = useRef(drawer);
   if (drawer) shown.current = drawer;
@@ -47,7 +49,7 @@ export function PhoneDrawer() {
     addEventListener('keydown', onKey);
     return () => removeEventListener('keydown', onKey);
   }, [drawer]);
-  const label = which === 'limit' ? tx('Find limit') : TABS.find((x) => x.key === which)?.label;
+  const label = which === 'limit' ? tx('Find limit') : which === 'fix' ? tx('Find a fix') : TABS.find((x) => x.key === which)?.label;
   const el = useRef<HTMLDivElement>(null);
   // a drag down on the top edge closes it. The offset is a CSS variable on the parent, so the run
   // card above the drawer moves with it.
@@ -82,7 +84,7 @@ export function PhoneDrawer() {
       </div>
       {/* a component picked from the list goes on the canvas: the drawer closes to show it */}
       <div key={which} className="sd-drawer-body" onClick={(e) => which === 'palette' && (e.target as HTMLElement).closest('[data-kind], [data-adds]') && closeAll()}>
-        {which === 'palette' ? <Palette /> : which === 'inspector' ? <Inspector /> : which === 'metrics' ? <Metrics /> : which === 'limit' && limitOpen ? <FindLimitPanel /> : null}
+        {which === 'palette' ? <Palette /> : which === 'inspector' ? <Inspector /> : which === 'metrics' ? <Metrics /> : which === 'limit' && limitOpen ? <FindLimitPanel /> : which === 'fix' && fixOpen ? <FindFixPanel /> : null}
       </div>
     </div>
   );
