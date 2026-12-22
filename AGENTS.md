@@ -49,6 +49,7 @@ node scripts/check-agents-md.ts
 1. **修前要失敗。** 修 bug 或改引擎行為時，先寫一個在修改前會失敗的測試，確認它失敗，再改程式碼。
 2. **golden 測試。** `tests/golden.test.ts` 用固定 seed 跑每個範例，記下結果的雜湊（`tests/golden.json`）。只改結構、不改行為時，雜湊必須完全一樣。有意改變行為時，用 `UPDATE_GOLDEN=1` 更新，並在 commit 訊息寫原因。
 3. **i18n。** 英文是原文，也是訊息 id：介面文字寫成英文，`t('…')` 立刻翻譯，`tx('…')` 只標記、顯示時才翻譯。範例和練習題的 JSON 也只寫英文。改完跑 `node scripts/i18n-extract.ts`，它把新的 id 加進 `src/i18n/zh-TW.ts`（值是空字串）；會中文就補上繁中，不會就留空。`npm run i18n:check` 會列出缺中文的訊息但不失敗；中英文引數不一致或 `zh-TW.ts` 過時才失敗。main 每晚跑 `npm run i18n:strict`，缺中文就失敗。同一句英文要有兩種中文時，第二個 id 加語境標記（`Off@@not-used`）；`t()` 顯示前會去掉 `@@` 之後的字（只對 `zh-TW.ts` 裡有的 id；使用者自己的文字含 `@@` 照原樣顯示）。改了一句英文，它的中文要跟著搬：抽取器會印出最像的舊 id 和它的中文。
+   **Loading.** A browser fetches `src/i18n/zh-TW.ts` only when Chinese is chosen (`loadLang()` in `src/i18n/index.ts`, `whenLoaded()` in `src/i18n/page.ts`; a page starts from `pageLang` in `src/i18n/boot.ts`, which waits for it). Never import `src/i18n/zh-TW.ts` from `src/`, or every page and worker carries it (`tests/i18n-lazy.test.ts`). The extractor also writes `src/i18n/built-in.ts`: the ids with a context and the Chinese scenario names, needed before the catalog is there.
 4. **不用 HTML `<select>` 和 `<input type="number">`。** 用 `src/app/components/Select.tsx` 的 `Select` 和 `NumberField`。`tests/conventions.test.ts` 掃整個 `src/` 檢查；e2e 另外測鍵盤操作（`e2e/app.spec.ts` 的 "dropdowns are our own menus"）。
 5. **速度預算看 CPU 時間。** 測試要檢查「跑得夠快」時，用 `tests/helpers.ts` 的 `cpuMs()`，不要用牆上時間：機器忙的時候牆上時間會變長。`tests/conventions.test.ts` 擋測試裡的 `performance.now()`（等候用的逾時 deadline 不算預算，可以用 `Date.now()`）。
 6. **格式只加不改。** `loadsketch/design@1` 只加選填欄位，不改已有欄位的意思；舊的設計檔和分享連結要能打開。格式改了要跑 `npm run schema`（`tests/format.test.ts` 會檢查 `schema/` 有沒有更新）。
@@ -95,6 +96,7 @@ node scripts/check-agents-md.ts
 - **情境事件**（down、slow、spike、shift、rollout…）：`scheduleEvents()`、`scheduleShift()`、`scheduleRollout()`。
 - **DNS**：`scheduleDnsChecks()`、`dnsPick()`。
 - **結果和瓶頸說明**：`resultRaw()`、`why()`、`explain()`。
+- **Text in a result** (timeline, bottleneck, default names, roles): write `msg('…', { … })` or `phrase([…])` (`src/engine/text.ts`), never a translated sentence: the worker has no language. `say()` and `sayResult()` in `src/i18n/say.ts` put it into words on the page and in the CLI. A count of requests or writes inside a text is multiplied by `scalePlan.k` where the text is made.
 - 排隊理論的對照：`src/engine/theory.ts` 的 `mgc()`、`erlangC()`。
 
 改完：先 `npm run test:quick`，再 `npx vitest run tests/golden.test.ts`。只有你想改的那些範例雜湊變了，才是對的。
@@ -115,6 +117,7 @@ node scripts/check-agents-md.ts
 - **Adding a component with one click**: `src/app/place.ts` decides what it connects to (`callerFor()`) and where it goes (`freeSpot()`). It connects only when the answer is plain; add a case to `tests/place.test.ts` before you make it guess more.
 - **Find anything (⌘K) and the shortcuts**: the entries are in `src/app/components/QuickFind.tsx` (`useItems()`), the matching in `src/app/quickFind.ts`, the keys in `src/app/App.tsx` (`useActionKeys()`) and `src/app/ui.ts` (`KEYS`). A new action in a menu gets an entry here too; what a menu, a key and an entry share is in `src/app/actions.ts`.
 - **Messages on the canvas**: `src/app/components/Notice.tsx`. An error goes in the store's `error` (with `errorOf` when it is about the design or scenario, so that fixing it clears it); something that just happened goes through `notify()` in `src/app/notice.ts`, with at most one action.
+- **Find a fix** (web): after a run, tries one change at a time in the simulator and ranks the results. The changes, verdicts and search are in `src/learn/fix.ts` (`candidates()`, `compareRuns()`, `searchFixes()`), the worker pool in `src/app/fixSearch.ts`, the panel in `src/app/components/FindFix.tsx`. Hidden in practice problems and in frames. A new kind of component or setting that can fix a failure needs an entry in `LEVERS` and `candidates()`. See `docs/find-fix.md`.
 - **版本和比較**：版本存在瀏覽器（`src/app/versions.ts`，格式 `loadsketch/versions@1`），面板是 `src/app/components/Versions.tsx`。比較畫面是 `src/app/components/Compare.tsx` 和 `src/app/compare.ts`；重跑時每個版本一個 worker（`src/worker/compare.worker.ts`），這個分頁跑完的曲線留在記憶體（`src/app/curves.ts` 的 `curves`，最多 8 個，不存進 localStorage），有曲線的版本不重跑。差異清單是 `src/app/designDiff.ts` 的 `diffDesigns()`；線的配對在 `pairEdges()`，貼上設計也用它。
 - **貼上設計**：`src/app/pasteDesign.ts`。`readPasted()` 用白話說哪裡不合格式；`keepSources()` 把模型漏掉的 Terraform 匯入來源補回，改過的值改標成使用者填（`src/app/sources.ts` 的 `editedSources()`）。對話框是 `src/app/components/PasteDesign.tsx`。
 - **元件樣板**：`src/app/presets.ts`（格式 `loadsketch/presets@1`，存在 localStorage，可以匯出和匯入）。只存名稱、種類和 params。元件列的「我的樣板」在 `src/app/components/Palette.tsx`；「存成樣板」在 `src/app/components/Inspector.tsx`。

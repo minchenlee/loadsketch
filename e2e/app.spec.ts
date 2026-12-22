@@ -1696,6 +1696,7 @@ test('practice: the dialog holds the keyboard; the problem in progress resumes; 
   page.on('pageerror', (e) => errors.push(e.message));
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto('/app/?example=three-tier&scenario=steady');
+  await expect(page.getByTestId('run')).toBeVisible();
   type S = { panels: { left: boolean }; doc: { name: string }; updateNode(id: string, p: { label: string }): void; loadExample(n: string): void; nodes: { id: string; data: { node: { label?: string } } }[] };
   const st = <T,>(fn: (s: S) => T) => page.evaluate(`(${fn.toString()})(window.__loadsketch.getState())`) as Promise<T>;
   // while the dialog is open the app behind takes no shortcuts
@@ -2510,6 +2511,11 @@ test('the narrowest wide layout (941 px): the top bar and the run bar fit', asyn
     const b = (await page.getByTestId(id).boundingBox())!;
     expect(b.x + b.width, id).toBeLessThanOrEqual(941);
   }
+  // an edited design has a word about its state in the bar: not where it would push the menu out
+  await page.locator('aside [data-kind="cache"]').first().click();
+  await expect(page.getByTestId('undo')).toBeEnabled();
+  const more = (await page.getByTestId('more-menu').boundingBox())!;
+  expect(more.x + more.width).toBeLessThanOrEqual(941);
 });
 
 test.describe('compare on a phone', () => {

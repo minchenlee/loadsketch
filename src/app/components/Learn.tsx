@@ -12,6 +12,7 @@ import { SlaSection } from './Sla.tsx';
 import { ComplexitySection, CostSection } from './Constraints.tsx';
 import { ProseBlocks } from './Prose.tsx';
 import { useCauseHidden } from './OnCall.tsx';
+import { FindFixButton } from './FindFix.tsx';
 import { COURSE } from '../courseBridge.ts';
 
 /** Each part of the lesson is its own block, divided by a line. */
@@ -105,6 +106,7 @@ function Why({ run }: { run: RunData }) {
           );
         })}
       </ol>
+      <FindFixButton className="mt-2" testId="find-fix-open-why" />
     </section>
   );
 }

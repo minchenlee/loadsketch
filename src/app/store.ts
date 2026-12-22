@@ -21,10 +21,12 @@ import {
 } from '../schema/design.ts';
 import { freshId, toDesign, toFlow, type SdEdge, type SdNode } from './convert.ts';
 import { connect, live, resetLive, send } from './runtime.ts';
-import { getLang, getLocaleInfo, pickLang, setLang, t, tx, type Lang } from '../i18n/index.ts';
+import { LANGS, getLang, getLocaleInfo, langLoaded, loadAllLangs, setLang, t, tx, type Lang } from '../i18n/index.ts';
+import { pageLang } from '../i18n/boot.ts';
+import { whenLoaded } from '../i18n/page.ts';
 import { localizeDesign } from '../i18n/content.ts';
 import { DEFAULT_SLO, type Slo } from '../learn/sla.ts';
-import { GUESS_LOG_KEY, addEntries, entriesForRun, logFile, parseLog, type GuessEntry } from '../learn/guessLog.ts';
+import { GUESS_LOG_KEY, addEntries, entriesForRun, logFile, parseLog, withTexts, type GuessEntry } from '../learn/guessLog.ts';
 import { LESSONS } from '../learn/lessons.ts';
 import { COURSE_BY_ID } from '../learn/course.ts';
 import type { Finding } from '../import/terraform/index.ts';
@@ -36,6 +38,7 @@ import { curves } from './curves.ts';
 import type { LimitMark } from './findLimit.ts';
 import type { Draft } from './drafts.ts';
 import { freeSpot } from './place.ts';
+import type { RunData } from '../learn/metrics.ts';
 
 /** localStorage, or undefined where it is blocked (private mode in some browsers). */
 function storage(): Storage | undefined {
@@ -49,24 +52,13 @@ function storage(): Storage | undefined {
 /** The app inside an iframe of the intro page (?embed=1). */
 export const EMBEDDED = new URLSearchParams(location.search).has('embed');
 
-/** ?lang= first, then the saved choice, then the browser language. Set before any text is made. */
-function initialLang(): Lang {
-  const q = new URLSearchParams(location.search).get('lang');
-  if (q) return pickLang(q);
-  try {
-    const saved = localStorage.getItem('loadsketch-lang');
-    if (saved) return pickLang(saved);
-  } catch {
-    /* private mode */
-  }
-  return pickLang(navigator.language);
-}
 function applyLang(l: Lang) {
   setLang(l);
   document.documentElement.lang = getLocaleInfo(l).htmlLang;
   document.title = t('loadsketch: system design simulator');
 }
-applyLang(initialLang());
+// before any text is made; its catalog is here already (src/i18n/boot.ts)
+applyLang(pageLang);
 
 // Examples ship with the app.
 const designFiles = import.meta.glob<Design>('../../examples/designs/*.json', { eager: true, import: 'default' });
@@ -209,6 +201,17 @@ export interface AppState {
   openLimit: () => void;
   closeLimit: () => void;
   setLimit: (m: LimitMark | null) => void;
+  /** The "find a fix" panel is open, on this finished run (src/learn/fix.ts). It and the limit panel
+   *  use the same place: opening one closes the other. */
+  fixOpen: boolean;
+  /** Goes up with every search started: the panel starts afresh for each one. */
+  fixKey: number;
+  fixRun: RunData | null;
+  /** Search for a fix of the run on screen (the panel opens on it). */
+  openFix: () => void;
+  closeFix: () => void;
+  /** Gives the canvas the settings of `d`, a changed copy of the design on it (same components and calls): one undo step. */
+  applySettings: (d: Design) => void;
 
   load: (d: Design, origin?: () => Design) => void;
   /** Puts back a design that was being edited (drafts.ts): it still counts as not saved to a file. */
@@ -321,6 +324,10 @@ function loadPanels(): Panels {
 export const UNTITLED = tx('Untitled design');
 const empty: Design = { schema: DESIGN_SCHEMA, name: t(UNTITLED), nodes: [], edges: [] };
 
+/** The settings that differ from `a` in `b`. */
+const changed = (a: object = {}, b: object = {}): Record<string, unknown> =>
+  Object.fromEntries(Object.entries(b).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify((a as Record<string, unknown>)[k])));
+
 function withIssues(doc: Design, nodes: SdNode[], edges: SdEdge[]) {
   return { issues: checkDesign(toDesign(doc, nodes, edges)) };
 }
@@ -407,9 +414,40 @@ export const useApp = create<AppState>((set, get) => {
   limitOpen: false,
   limitKey: 0,
   limit: null,
-  openLimit: () => set({ limitOpen: true, limitKey: get().limitKey + 1, limit: null }),
+  openLimit: () => set({ limitOpen: true, fixOpen: false, limitKey: get().limitKey + 1, limit: null }),
   closeLimit: () => set({ limitOpen: false }),
   setLimit: (limit) => set({ limit }),
+  fixOpen: false,
+  fixKey: 0,
+  fixRun: null,
+  openFix: () => {
+    const { ran, result, windows, status } = get();
+    if (!ran || !result || status !== 'done') return;
+    set({ fixOpen: true, fixKey: get().fixKey + 1, fixRun: { ...ran, result, windows }, limitOpen: false, limit: null });
+  },
+  closeFix: () => set({ fixOpen: false }),
+  applySettings: (d) => {
+    record();
+    const node = new Map(d.nodes.map((n) => [n.id, n]));
+    const edge = new Map(d.edges.map((e) => [edgeId(e), e]));
+    const nodes = get().nodes.map((n) => {
+      const to = node.get(n.id);
+      if (!to || JSON.stringify(to.params) === JSON.stringify(n.data.node.params)) return n;
+      const was = n.data.node;
+      const next: DesignNode = { ...was, params: structuredClone(to.params) };
+      if (was.source) next.source = { ...was.source, params: editedSources(was.source.params, changed(was.params, to.params)) };
+      return { ...n, data: { node: next } };
+    });
+    const edges = get().edges.map((e) => {
+      const to = edge.get(e.id);
+      const was = e.data!.edge;
+      if (!to || JSON.stringify(to) === JSON.stringify(was)) return e;
+      const next: DesignEdge = structuredClone(to);
+      if (was.source) next.source = { ...was.source, params: editedSources(was.source.params, changed({ ...was }, { ...to })) };
+      return { ...e, data: { edge: next } };
+    });
+    set({ nodes, edges, dirty: true, ...withIssues(get().doc, nodes, edges) });
+  },
 
   load: (d, origin) => {
     get().stop();
@@ -420,7 +458,7 @@ export const useApp = create<AppState>((set, get) => {
     // A loaded design ends the last error; a scenario made for the old design (an event on a node this
     // one does not have) would stop every run, so it goes back to the default.
     const fits = (() => { const v = parseDesign(d); return !v.ok || parseScenario(get().scenario, v.value).ok; })();
-    set({ past: [], future: [], doc: d, nodes, edges, selected: null, throughHint: null, dirty: false, example: null, origin: origin ?? null, loads: get().loads + 1, result: null, windows: [], timeline: [], tView: 0, ran: null, guesses: {}, guessesLogged: false, loggedGuesses: [], error: null, ...(fits ? {} : { scenario: defaultScenario() }), ...withIssues(d, nodes, edges) });
+    set({ past: [], future: [], doc: d, nodes, edges, selected: null, fixOpen: false, throughHint: null, dirty: false, example: null, origin: origin ?? null, loads: get().loads + 1, result: null, windows: [], timeline: [], tView: 0, ran: null, guesses: {}, guessesLogged: false, loggedGuesses: [], error: null, ...(fits ? {} : { scenario: defaultScenario() }), ...withIssues(d, nodes, edges) });
   },
   loadImport: (file, d, findings) => {
     get().load(d);
@@ -617,7 +655,7 @@ export const useApp = create<AppState>((set, get) => {
     }
     resetLive();
     set({ status: 'running', finishing: false, result: null, windows: [], timeline: [], tView: 0, error: null, limit: null, ran: { design: d, scenario: get().scenario } });
-    send({ type: 'start', design: d, scenario: get().scenario, speed: get().speed, lang: get().lang });
+    send({ type: 'start', design: d, scenario: get().scenario, speed: get().speed });
   },
   pause: (p) => {
     if ((get().status !== 'running' && get().status !== 'paused') || get().finishing) return;
@@ -649,7 +687,7 @@ export const useApp = create<AppState>((set, get) => {
     }
     set({ theme: th });
   },
-  setLang: (l) => {
+  setLang: (l) => whenLoaded(l, () => {
     if (l === get().lang) {
       // the language a ?lang= link opened, chosen in the menu: keep it for the next visit too
       try {
@@ -697,7 +735,7 @@ export const useApp = create<AppState>((set, get) => {
     }
     doc = { ...doc, name: swap(doc.name, untitledBefore, t(UNTITLED)) };
     set({ lang: l, doc, nodes, status: 'idle', finishing: false, result: null, windows: [], timeline: [], tView: 0, error: null, ...withIssues(doc, nodes, get().edges) });
-  },
+  }, () => set({ error: t('Cannot load the language. Check the connection, reload the page and try again.') })),
   togglePanel: (p) => {
     const panels = { ...get().panels, [p]: !get().panels[p] };
     try {
@@ -862,17 +900,31 @@ window.addEventListener('storage', (e) => {
   }
 });
 
+/** Adds the entries `make()` gives to the guess log. Its texts in a language not loaded yet are put in when that one is here. */
+function addToGuessLog(make: () => GuessEntry[]): void {
+  const keep = (log: GuessEntry[]) => {
+    saveGuessLog(log);
+    useApp.setState({ guessLog: log });
+  };
+  keep(addEntries(useApp.getState().guessLog, make()));
+  if (LANGS.every(langLoaded)) return;
+  loadAllLangs().then(
+    () => keep(withTexts(useApp.getState().guessLog, make())),
+    () => undefined, // offline: the entry keeps the text of the run's language
+  );
+}
+
 /** After the first run that follows the guesses of a lesson, add them to the guess log. */
 function logGuesses(): void {
   const s = useApp.getState();
   if (s.courseLesson !== null) return logCourseGuesses();
   const lesson = s.example ? LESSONS[s.example] : undefined;
   if (!lesson || s.guessesLogged || !s.ran || !s.result || !Object.keys(s.guesses).length) return;
-  const add = entriesForRun(lesson, s.guesses, { design: s.ran.design, scenario: s.ran.scenario, result: s.result, windows: s.windows }, new Date());
-  if (!add.length) return;
-  const log = addEntries(s.guessLog, add);
-  saveGuessLog(log);
-  useApp.setState({ guessLog: log, guessesLogged: true });
+  const run = { design: s.ran.design, scenario: s.ran.scenario, result: s.result, windows: s.windows };
+  const at = new Date();
+  if (!lesson.questions.some((q) => s.guesses[q.id] !== undefined)) return;
+  addToGuessLog(() => entriesForRun(lesson, s.guesses, run, at));
+  useApp.setState({ guessesLogged: true });
 }
 
 /** The course page's frame: each guess once, under its course lesson (LESSONS is the side panel's only). */
@@ -883,10 +935,10 @@ function logCourseGuesses(): void {
   const lesson = own ? COURSE_BY_ID[s.courseLesson!] : s.example ? LESSONS[s.example] : undefined;
   const open = Object.fromEntries(Object.entries(s.guesses).filter(([q]) => !s.loggedGuesses.includes(q)));
   if (!lesson || !s.ran || !s.result || !Object.keys(open).length) return;
-  const add = entriesForRun(lesson, open, { design: s.ran.design, scenario: s.ran.scenario, result: s.result, windows: s.windows }, new Date(), own ? s.courseLesson! : undefined);
-  const log = addEntries(s.guessLog, add);
-  saveGuessLog(log);
-  useApp.setState({ guessLog: log, loggedGuesses: [...s.loggedGuesses, ...Object.keys(open)] });
+  const run = { design: s.ran.design, scenario: s.ran.scenario, result: s.result, windows: s.windows };
+  const at = new Date();
+  addToGuessLog(() => entriesForRun(lesson, open, run, at, own ? s.courseLesson! : undefined));
+  useApp.setState({ loggedGuesses: [...s.loggedGuesses, ...Object.keys(open)] });
 }
 
 // Worker → store. Charts and lists refresh at most ~4 times a second.

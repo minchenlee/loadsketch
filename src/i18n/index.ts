@@ -4,8 +4,11 @@
 // catalog id has one, so a user's own text with "@@" is shown as written.
 // Legacy Chinese message ids are mapped back to English so old design files still translate.
 // Placeholders are written {name}: t('{s} s@@at', { s: 20 }).
-import { ZH } from './zh-TW.ts';
-import { SAME_IN_ZH } from './same.ts';
+// The Traditional Chinese catalog is large, so in a browser it is a file of its own that loadLang()
+// fetches (src/i18n/page.ts does it before a page draws and before a language change). Do not import
+// zh-TW.ts from src/: every page and worker would carry it. In Node and Vitest every catalog is loaded
+// before this module is ready.
+import { CONTEXT_IDS, SCENARIO_NAMES_FROM_ZH } from './built-in.ts';
 import { canonicalLocaleTag, isLocaleFile, parseLocaleModule, type LocaleDefinition, type LocaleInfo } from './locale.ts';
 
 export type Lang = string;
@@ -26,10 +29,12 @@ const ZH_FALLBACK_LOCALE: LocaleDefinition = {
   intlLocale: 'zh-TW',
   htmlLang: 'zh-Hant',
   wordSeparator: '',
-  messages: ZH,
+  messages: () => import('./zh-TW.ts').then((m) => m.ZH),
 };
 
 const LOCALES = new Map<string, LocaleDefinition>([['en', EN_LOCALE]]);
+/** The catalogs at hand, by language code. */
+const catalogs = new Map<string, Record<string, string>>();
 
 function registerLocaleModule(file: string, mod: unknown, target: Map<string, LocaleDefinition>, seenLower: Set<string>): void {
   const res = parseLocaleModule(mod, file);
@@ -122,9 +127,12 @@ export async function loadLocalesFromDirForTest(dir: string, opts?: { isolated?:
   }
   await scanNodeLocalesDir(dir, LOCALES, seenLower);
   syncLangs();
+  const added = LANGS.filter((l) => LOCALES.get(l) !== snapshot.get(l));
+  await loadAllLangs();
   return () => {
     LOCALES.clear();
     for (const [k, v] of snapshot) LOCALES.set(k, v);
+    for (const l of added) catalogs.delete(l);
     syncLangs();
   };
 }
@@ -142,10 +150,39 @@ export function stripContext(msg: string): string {
   return i < 0 ? msg : msg.slice(0, i);
 }
 
-const ZH_TO_EN = new Map<string, string>();
-for (const [en, zh] of Object.entries(ZH)) {
-  if (zh && !ZH_TO_EN.has(zh)) ZH_TO_EN.set(zh, stripContext(en));
+/** Chinese text → English: the names of the built-in scenarios, and every message once zh-TW is loaded. */
+const ZH_TO_EN = new Map<string, string>(Object.entries(SCENARIO_NAMES_FROM_ZH));
+
+/** The English name of a built-in scenario from its Traditional Chinese one (old links and saved versions have it). */
+export const scenarioNameFromZh = (name: string): string | undefined => (Object.hasOwn(SCENARIO_NAMES_FROM_ZH, name) ? SCENARIO_NAMES_FROM_ZH[name] : undefined);
+
+/** Whether t() can speak this language now. English always can. */
+export const langLoaded = (l: Lang): boolean => catalogs.has(l) || typeof LOCALES.get(l)?.messages !== 'function';
+
+const loading = new Map<Lang, Promise<void>>();
+/** Fetches the catalog of a language. Rejects when it cannot. A later call tries again, but many browsers remember a failed import until the page is reloaded. */
+export function loadLang(l: Lang): Promise<void> {
+  const messages = LOCALES.get(l)?.messages;
+  if (typeof messages !== 'function' || catalogs.has(l)) return Promise.resolve();
+  let p = loading.get(l);
+  if (!p) {
+    p = messages()
+      .then((cat) => {
+        catalogs.set(l, cat);
+        if (l !== 'zh-TW') return;
+        for (const [en, zh] of Object.entries(cat)) if (zh && !ZH_TO_EN.has(zh)) ZH_TO_EN.set(zh, stripContext(en));
+      })
+      .finally(() => loading.delete(l));
+    loading.set(l, p);
+  }
+  return p;
 }
+export const loadAllLangs = async (): Promise<void> => void (await Promise.all(LANGS.map(loadLang)));
+
+const catalogOf = (l: Lang): Record<string, string> | undefined => {
+  const messages = LOCALES.get(l)?.messages;
+  return typeof messages === 'function' ? catalogs.get(l) : messages;
+};
 
 let lang: Lang = 'zh-TW';
 
@@ -224,11 +261,10 @@ export function pickLang(code: string | null | undefined): Lang {
 
 const has = (o: object, k: string) => Object.hasOwn(o, k);
 /** The text of a message id with no translation: a catalog id loses its @@context, other text stays. */
-const plain = (msg: string) => (has(ZH, msg) || SAME_IN_ZH.has(msg) ? stripContext(msg) : msg);
+const plain = (msg: string) => (CONTEXT_IDS.has(msg) ? stripContext(msg) : msg);
 
 export function t(msg: string, vars?: Record<string, string | number>): string {
-  const loc = LOCALES.get(lang);
-  const cat = loc?.messages;
+  const cat = catalogOf(lang);
   let s: string;
   if (cat && has(cat, msg) && cat[msg]) {
     s = cat[msg];
@@ -244,9 +280,13 @@ export function t(msg: string, vars?: Record<string, string | number>): string {
 /** Whether the message has a translation in the current language (English always has). */
 export function translated(msg: string): boolean {
   if (lang === 'en') return true;
-  const cat = LOCALES.get(lang)?.messages;
+  const cat = catalogOf(lang);
   return !!(cat && has(cat, msg) && cat[msg]);
 }
 
 /** Marks a message for extraction without translating it here (translate it where it is shown). */
 export const tx = (msg: string): string => msg;
+
+// Node and Vitest have every language at hand from the start. MODE is folded at build time, so a
+// browser or worker bundle has no top-level await here.
+if (typeof import.meta.env === 'undefined' || !import.meta.env.MODE || import.meta.env.MODE === 'test') await loadAllLangs();

@@ -2,6 +2,12 @@
 // animation callbacks, so 60 fps drawing does not re-render the tree.
 import type { LiveNode, TimelineEvent, Trace, WindowStat } from '../engine/index.ts';
 import type { FromWorker, Snapshot, ToWorker } from '../worker/protocol.ts';
+import { sayResult, sayTimeline } from '../i18n/say.ts';
+
+/** A worker message with its texts in the page's language. */
+type Said = FromWorker<string>;
+const said = (m: FromWorker): Said =>
+  m.type === 'frame' ? { ...m, timeline: sayTimeline(m.timeline) } : m.type === 'result' ? { ...m, result: sayResult(m.result) } : m;
 
 export interface Clock {
   tView: number; // ms, as last reported by the worker
@@ -79,9 +85,9 @@ export function resetLive(): void {
 // ---------------------------------------------------------------------------------------------
 
 let worker: Worker | null = null;
-let onMessage: ((m: FromWorker) => void) | null = null;
+let onMessage: ((m: Said) => void) | null = null;
 
-export function connect(handler: (m: FromWorker) => void): void {
+export function connect(handler: (m: Said) => void): void {
   onMessage = handler;
 }
 
@@ -107,15 +113,16 @@ export function send(m: ToWorker): void {
     worker = new Worker(new URL('../worker/sim.worker.ts', import.meta.url), { type: 'module' });
     worker.onmessage = (ev: MessageEvent<FromWorker>) => {
       if (ev.data.run !== run) return;
-      absorb(ev.data);
-      onMessage?.(ev.data);
+      const m = said(ev.data);
+      absorb(m);
+      onMessage?.(m);
     };
   }
   worker.postMessage(m);
 }
 
 /** Fold a worker message into the live buffers. */
-function absorb(m: FromWorker): void {
+function absorb(m: Said): void {
   if (m.type === 'frame') {
     live.clock = { tView: m.tView, at: performance.now(), speed: m.speed, paused: m.paused, running: true };
     live.endMs = m.endMs;

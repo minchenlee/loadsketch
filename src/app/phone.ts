@@ -33,14 +33,15 @@ export function usePhone(): boolean {
 
 /**
  * What the phone's bottom sheet shows. One source each: the find-limit panel shows while
- * `limitOpen` (the store; the run bar's Find limit sets it, on a phone or not), over any drawer;
- * else the drawer of the tab. The panel is mounted only while it shows, so closing the sheet ends
- * the search (its worker stops when it unmounts).
+ * `limitOpen`, the find-a-fix panel while `fixOpen` (the store; set on a phone or not), over any
+ * drawer; else the drawer of the tab. A panel is mounted only while it shows, so closing the sheet
+ * ends its search (the workers stop when it unmounts).
  */
-export type Sheet = Exclude<Drawer, null> | 'limit' | null;
-export const sheetOf = (s: { drawer: Drawer; limitOpen: boolean }): Sheet => (s.limitOpen ? 'limit' : s.drawer);
+export type Sheet = Exclude<Drawer, null> | 'limit' | 'fix' | null;
+interface SheetState { drawer: Drawer; limitOpen: boolean; fixOpen: boolean }
+export const sheetOf = (s: SheetState): Sheet => (s.limitOpen ? 'limit' : s.fixOpen ? 'fix' : s.drawer);
 /** Closing the sheet (its X, a drag down, Escape) closes the panel and the drawer under it. */
-export const closeSheet = (): { drawer: Drawer; limitOpen: boolean } => ({ drawer: null, limitOpen: false });
+export const closeSheet = (): SheetState => ({ drawer: null, limitOpen: false, fixOpen: false });
 /** A tab: closes the sheet when it shows that tab, else shows the tab (ending a search). */
-export const pickTab = (s: { drawer: Drawer; limitOpen: boolean }, tab: Exclude<Drawer, null>): { drawer: Drawer; limitOpen: boolean } =>
-  sheetOf(s) === tab ? closeSheet() : { drawer: tab, limitOpen: false };
+export const pickTab = (s: SheetState, tab: Exclude<Drawer, null>): SheetState =>
+  sheetOf(s) === tab ? closeSheet() : { ...closeSheet(), drawer: tab };

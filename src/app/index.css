@@ -288,6 +288,9 @@ body {
 .sd-pill.no-dot::before {
   display: none;
 }
+/* find a fix: how much is left, before and after a change (data: no transition) */
+.sd-fix-bar { height: 6px; overflow: hidden; border-radius: 3px; background: var(--fill); }
+.sd-fix-bar > i { display: block; height: 100%; border-radius: 3px; }
 .sd-dot {
   display: inline-block;
   width: 7px;
@@ -998,7 +1001,7 @@ kbd {
 /* the desktop panels inside a drawer: full width, no frame of their own */
 .sd-drawer-body > aside.panel { flex: 1; width: 100% !important; min-height: 0; border: 0; background: transparent; }
 .sd-drawer-body [data-testid='right-resize'] { display: none; }
-.sd-drawer-body > aside[data-testid='find-limit'] { flex: 1; width: 100% !important; height: auto; min-height: 0; border: 0; background: transparent; }
+.sd-drawer-body > aside[data-testid='find-limit'], .sd-drawer-body > aside[data-testid='find-fix'] { flex: 1; width: 100% !important; height: auto; min-height: 0; border: 0; background: transparent; }
 .sd-drawer-body > section.panel { flex-direction: column; height: auto; border: 0; background: transparent !important; }
 .sd-drawer-body [data-testid='metrics-side'] { width: 100%; overflow: visible; }
 .sd-drawer-body .sd-charts { flex: none; flex-direction: column; overflow: visible; }
