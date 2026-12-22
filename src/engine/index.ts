@@ -3,3 +3,4 @@ export type { FailReason, SimResult, SimOptions, WindowStat, NodeWindow, NodeRes
 export { erlangC, mgc, mm1SojournQuantileMs, mm1TimeoutProb, mmckBlocking, retryAmplification, retryFailureRate, ekm1Wait, ekm1 } from './theory.ts';
 export { Histogram } from './histogram.ts';
 export type { LatencySummary } from './histogram.ts';
+export type { EngineText } from './text.ts';
