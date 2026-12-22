@@ -6,7 +6,7 @@
 // to about X", with the limits and the assumptions it rests on, said as the CLI says it, with
 // rates written as the steps write them (limitLines()). An edit of the design or a run while it searches cancels it. The result is not
 // kept as a version.
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { CircleCheck, CircleX, Hourglass, TrendingUp, TriangleAlert, X } from 'lucide-react';
 import { useApp } from '../store.ts';
 import { assumptionsOf, sloOf, type Design, type Scenario } from '../../core/index.ts';
@@ -107,7 +107,11 @@ export function FindLimit() {
 
   // the canvas follows the steps, each for at least STEP_SHOW_MS, then shows where the search ended
   const [shown, setShown] = useState(0);
+  // counted from when the step is on the canvas: on a busy computer that is a few ms after its timer
   const shownAt = useRef(0);
+  useLayoutEffect(() => {
+    if (shown) shownAt.current = Date.now();
+  }, [shown]);
   useEffect(() => {
     if (stopped) return;
     const st = useApp.getState();
@@ -119,7 +123,6 @@ export function FindLimit() {
       const h = setTimeout(() => {
         if (stoppedRef.current) return;
         const x = s.steps[shown];
-        shownAt.current = Date.now();
         useApp.getState().setLimit({ rps: x.rps, util: x.util });
         setShown(shown + 1);
       }, Math.max(0, shownAt.current + STEP_SHOW_MS - Date.now()));
