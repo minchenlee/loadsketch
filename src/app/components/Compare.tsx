@@ -8,7 +8,7 @@ import { useApp } from '../store.ts';
 import { METRICS, delta, overlay, rerunDiffers, type Again, type CompareItem } from '../compare.ts';
 import { keptRuns } from '../curves.ts';
 import { describeChange, describeScenarioChange, diffDesigns, diffScenarios } from '../designDiff.ts';
-import type { VersionSummary } from '../versions.ts';
+import { saySummary, type VersionSummary } from '../versions.ts';
 import type { CompareReply, CompareRequest } from '../../worker/compare.worker.ts';
 import { useExit, useModal } from '../modal.ts';
 import { usePhone } from '../phone.ts';
@@ -17,7 +17,7 @@ import { Chart } from './Chart.tsx';
 import { useCauseHidden } from './OnCall.tsx';
 import { fmtWhen } from './Versions.tsx';
 import { copyLink, encodeCompare, MAX_SHARE_COMPARE } from '../share.ts';
-import { getLang, t } from '../../i18n/index.ts';
+import { t } from '../../i18n/index.ts';
 
 /**
  * Each item's run again: the curve this tab kept when there is one (M14 B), else a worker of its own,
@@ -34,7 +34,7 @@ function useRunsAgain(items: CompareItem[]): (Again | undefined)[] {
       const w = new Worker(new URL('../../worker/compare.worker.ts', import.meta.url), { type: 'module' });
       w.onmessage = (ev: MessageEvent<CompareReply>) => {
         const r = ev.data;
-        setAgain((a) => a.map((y, j) => (j === r.i ? ('error' in r ? { error: r.error } : { summary: r.summary, series: r.series }) : y)));
+        setAgain((a) => a.map((y, j) => (j === r.i ? ('error' in r ? { error: r.error } : { summary: saySummary(r.summary), series: r.series }) : y)));
         w.terminate();
       };
       // a worker that cannot start or load: that version's line says so, the others go on
@@ -43,7 +43,7 @@ function useRunsAgain(items: CompareItem[]): (Again | undefined)[] {
         setAgain((a) => a.map((y, j) => (j === i ? { error: ev.message || t('could not start') } : y)));
         w.terminate();
       };
-      const req: CompareRequest = { lang: getLang(), i, design: x.design, scenario: x.scenario };
+      const req: CompareRequest = { i, design: x.design, scenario: x.scenario };
       w.postMessage(req);
       return [w];
     });

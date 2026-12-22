@@ -488,6 +488,7 @@ Rules for `messages`:
 
 - Empty values (`""`) and omitted keys fall back to English automatically.
 - Partial translations are welcome.
+- `messages` can also be a function that imports the texts from another file, as `src/i18n/locales/zh-TW.ts` does. Use it for a complete catalog: a plain object is part of the first download of every page, in every language.
 - Keep all `{name}` placeholders identical to the English key.
 - If translations are machine-translated and not human proofread, keep `// machine-translated, not proofread` at the top of the file.
 

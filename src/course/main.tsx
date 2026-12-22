@@ -15,7 +15,9 @@ import { GithubMark } from '../app/components/GithubMark.tsx';
 import { REPO } from '../repo.ts';
 import logoBlack from '../app/assets/logo-black.svg';
 import logoWhite from '../app/assets/logo-white.svg';
-import { getLocaleInfo, pickLang, setLang, t, tx, type Lang } from '../i18n/index.ts';
+import { getLocaleInfo, setLang, t, tx, type Lang } from '../i18n/index.ts';
+import { pageLang } from '../i18n/boot.ts';
+import { whenLoaded } from '../i18n/page.ts';
 import { useExit, useModal } from '../app/modal.ts';
 import { judge, runOf, sameScenario, type Challenge, type Lesson, type PracticeLink, type Question, type Verdict } from '../learn/lesson.ts';
 import { INCIDENT_BY_ID } from '../learn/oncall.ts';
@@ -46,17 +48,6 @@ const SITE = 'https://loadsketch.mclee.dev';
 type Theme = 'light' | 'dark';
 
 /** The same order as the simulator: ?lang=, then the saved choice, then the browser language. */
-function initialLang(): Lang {
-  const q = new URLSearchParams(location.search).get('lang');
-  if (q) return pickLang(q);
-  try {
-    const saved = localStorage.getItem('loadsketch-lang');
-    if (saved) return pickLang(saved);
-  } catch {
-    /* private mode */
-  }
-  return pickLang(navigator.language);
-}
 const save = (key: string, value: string) => {
   try {
     localStorage.setItem(key, value);
@@ -1443,7 +1434,7 @@ function LessonView({ entry, lesson, progress, update, lang, theme, openLesson, 
 // ---------------------------------------------------------------------------------------------
 
 function Course() {
-  const [lang, setL] = useState<Lang>(initialLang);
+  const [lang, setL] = useState<Lang>(pageLang);
   const [theme, setTheme] = useState<Theme>(() => (document.documentElement.classList.contains('dark') ? 'dark' : 'light'));
   const [progress, setProgress] = useState<Progress>(loadProgress);
   // the charts under the simulator's canvas: the toggle saves its choice; a step that opens them
@@ -1479,10 +1470,11 @@ function Course() {
     const link = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
     if (link) link.href = SITE + lessonHref('/learn/', entry && lesson ? entry.id : null, '', COURSE_SLUG);
   }, [entry, lesson]);
-  const pickLanguage = (l: Lang) => {
-    save('loadsketch-lang', l);
-    setL(l);
-  };
+  const pickLanguage = (l: Lang) =>
+    whenLoaded(l, () => {
+      save('loadsketch-lang', l);
+      setL(l);
+    });
   const flipTheme = () => {
     const th: Theme = theme === 'dark' ? 'light' : 'dark';
     document.documentElement.classList.toggle('dark', th === 'dark');
