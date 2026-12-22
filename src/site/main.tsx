@@ -1,6 +1,7 @@
 // The intro site (the page at /). The simulator is at /app/; the live panels on this page are that
 // same simulator in an iframe with ?embed=1 (src/app/App.tsx), not pictures of it. The feature
 // carousel shows screenshots of it (src/site/media/, made by scripts/site-shots.ts).
+import '../i18n/boot.ts';
 import { StrictMode, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { createRoot } from 'react-dom/client';
@@ -11,7 +12,8 @@ import { LangMenu } from '../app/components/LangMenu.tsx';
 import './site.css';
 import logoBlack from '../app/assets/logo-black.svg';
 import logoWhite from '../app/assets/logo-white.svg';
-import { getLocaleInfo, pickLang, setLang, t, tx, type Lang } from '../i18n/index.ts';
+import { getLocaleInfo, setLang, t, tx, type Lang } from '../i18n/index.ts';
+import { initialLang, whenLoaded } from '../i18n/page.ts';
 import { REPO } from '../repo.ts';
 
 const APP = './app/';
@@ -20,17 +22,6 @@ const LEARN = './learn/';
 type Theme = 'light' | 'dark';
 
 /** The same order as the simulator: ?lang=, then the saved choice, then the browser language. */
-function initialLang(): Lang {
-  const q = new URLSearchParams(location.search).get('lang');
-  if (q) return pickLang(q);
-  try {
-    const saved = localStorage.getItem('loadsketch-lang');
-    if (saved) return pickLang(saved);
-  } catch {
-    /* private mode */
-  }
-  return pickLang(navigator.language);
-}
 const save = (key: string, value: string) => {
   try {
     localStorage.setItem(key, value);
@@ -458,10 +449,11 @@ function Site() {
   useEffect(() => {
     document.documentElement.lang = getLocaleInfo(lang).htmlLang;
   }, [lang]);
-  const pickLanguage = (code: Lang) => {
-    save('loadsketch-lang', code);
-    setL(code);
-  };
+  const pickLanguage = (code: Lang) =>
+    whenLoaded(code, () => {
+      save('loadsketch-lang', code);
+      setL(code);
+    });
   const flipTheme = () => {
     const th: Theme = theme === 'dark' ? 'light' : 'dark';
     document.documentElement.classList.toggle('dark', th === 'dark');

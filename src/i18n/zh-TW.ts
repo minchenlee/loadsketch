@@ -831,6 +831,7 @@ export const ZH: Record<string, string> = {
   "Cannot import {file}: this is not JSON. Import the plan JSON that terraform show -json writes.": "不能匯入 {file}：這不是 JSON。要匯入的是 terraform show -json 輸出的 plan JSON。",
   "Cannot import {file}: {why}": "不能匯入 {file}：{why}",
   "Cannot keep up": "算不及",
+  "Cannot load the language. Check the connection and try again.": "無法載入這個語言。請檢查網路連線後再試一次。",
   "Cannot open the share link: {why}": "打不開分享連結：{why}",
   "Cannot open {file}: it is not a preset file exported from loadsketch.": "打不開 {file}：這不是 loadsketch 匯出的樣板檔。",
   "Cannot open {file}: it is not a version file exported by loadsketch.": "打不開 {file}：這不是 loadsketch 匯出的版本檔。",

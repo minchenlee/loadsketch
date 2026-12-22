@@ -4,6 +4,7 @@
 // app in an iframe with ?embed=1&course=1, which tells this page about every run
 // (src/app/courseBridge.ts). Every answer and verdict is read from that run. Progress is kept in
 // this browser (src/course/progress.ts).
+import '../i18n/boot.ts';
 import { StrictMode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { createRoot } from 'react-dom/client';
@@ -15,7 +16,8 @@ import { GithubMark } from '../app/components/GithubMark.tsx';
 import { REPO } from '../repo.ts';
 import logoBlack from '../app/assets/logo-black.svg';
 import logoWhite from '../app/assets/logo-white.svg';
-import { getLocaleInfo, pickLang, setLang, t, tx, type Lang } from '../i18n/index.ts';
+import { getLocaleInfo, setLang, t, tx, type Lang } from '../i18n/index.ts';
+import { initialLang, whenLoaded } from '../i18n/page.ts';
 import { useExit, useModal } from '../app/modal.ts';
 import { judge, runOf, sameScenario, type Challenge, type Lesson, type PracticeLink, type Question, type Verdict } from '../learn/lesson.ts';
 import { INCIDENT_BY_ID } from '../learn/oncall.ts';
@@ -46,17 +48,6 @@ const SITE = 'https://loadsketch.mclee.dev';
 type Theme = 'light' | 'dark';
 
 /** The same order as the simulator: ?lang=, then the saved choice, then the browser language. */
-function initialLang(): Lang {
-  const q = new URLSearchParams(location.search).get('lang');
-  if (q) return pickLang(q);
-  try {
-    const saved = localStorage.getItem('loadsketch-lang');
-    if (saved) return pickLang(saved);
-  } catch {
-    /* private mode */
-  }
-  return pickLang(navigator.language);
-}
 const save = (key: string, value: string) => {
   try {
     localStorage.setItem(key, value);
@@ -1479,10 +1470,11 @@ function Course() {
     const link = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
     if (link) link.href = SITE + lessonHref('/learn/', entry && lesson ? entry.id : null, '', COURSE_SLUG);
   }, [entry, lesson]);
-  const pickLanguage = (l: Lang) => {
-    save('loadsketch-lang', l);
-    setL(l);
-  };
+  const pickLanguage = (l: Lang) =>
+    whenLoaded(l, () => {
+      save('loadsketch-lang', l);
+      setL(l);
+    });
   const flipTheme = () => {
     const th: Theme = theme === 'dark' ? 'light' : 'dark';
     document.documentElement.classList.toggle('dark', th === 'dark');
