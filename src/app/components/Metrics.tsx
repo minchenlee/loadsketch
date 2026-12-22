@@ -81,7 +81,7 @@ export function Metrics() {
     { label: t('{name} online', { name: s.label }), color: PALETTE[i % PALETTE.length] },
     { label: t('{name} starting up', { name: s.label }), color: PALETTE[i % PALETTE.length], dash: true },
   ]), [autos]);
-  const utilSeries: SeriesSpec[] = useMemo(() => stations.map((s, i) => ({ label: s.label, color: PALETTE[i % PALETTE.length] })), [stations]);
+  const utilSeries: SeriesSpec[] = useMemo(() => stations.map((s, i) => ({ label: s.label, color: PALETTE[i % PALETTE.length], dash: i >= PALETTE.length })), [stations]);
 
   const recent = windows.slice(-40);
   const last = windows[windows.length - 1];
@@ -89,7 +89,7 @@ export function Metrics() {
 
   return (
     <section className="panel flex h-[248px] shrink-0 gap-2.5 border-t p-2.5" style={{ background: 'var(--bg)' }} aria-label={t('Metrics')}>
-      <div className="flex w-[320px] shrink-0 flex-col overflow-y-auto" data-testid="metrics-side">
+      <div className="sd-metrics-side flex w-[308px] shrink-0 flex-col overflow-y-auto" data-testid="metrics-side">
         {status === 'idle' && !result ? (
           <div className="faint m-auto text-center text-[14px] leading-relaxed">
             {t('Press "Run" to start the simulation.')}
@@ -113,7 +113,7 @@ export function Metrics() {
             )}
             <SlaSummary />
             {result?.bottleneck && !hidden && (
-              <div className="card mt-2 px-2 py-1.5 text-[14px] leading-snug" style={{ borderColor: 'color-mix(in srgb, var(--warn) 45%, var(--line))' }} data-testid="bottleneck">
+              <div className="card sd-note-warn mt-2 px-2.5 py-2 text-[13.5px] leading-snug" data-testid="bottleneck">
                 <span className="font-semibold">{t('Bottleneck: ')}</span>
                 {result.bottleneck.why}
               </div>
@@ -157,9 +157,9 @@ export function Metrics() {
         title={t('Latency (successful requests)')}
         data={latency}
         series={[
-          { label: 'p50', color: 'var(--read)' },
-          { label: 'p95', color: 'var(--warn)' },
-          { label: 'p99', color: 'var(--bad)' },
+          { label: 'p50', color: 'var(--p50)' },
+          { label: 'p95', color: 'var(--p95)' },
+          { label: 'p99', color: 'var(--p99)' },
         ]}
         height={160}
         unit="ms"
@@ -172,11 +172,14 @@ export function Metrics() {
 }
 
 function Kpi({ k, v, bad, spark, color }: { k: string; v: string; bad?: boolean; spark: (number | null)[]; color?: string }) {
+  // "78.3 ms": the number leads, its unit is smaller
+  const [num, unit] = v.split(' ');
   return (
     <div className="card overflow-hidden pt-1.5">
-      <div className="muted px-2 text-[13px]">{k}</div>
-      <div className="num px-2 text-[18px] leading-tight font-semibold tracking-tight" style={{ color: bad ? 'var(--bad-ink)' : undefined }}>
-        {v}
+      <div className="muted truncate px-2.5 text-[12.5px]">{k}</div>
+      <div className="num truncate px-2.5 text-[19px] leading-tight font-semibold tracking-tight" style={{ color: bad ? 'var(--bad-ink)' : undefined }}>
+        {num}
+        {unit && <span className="faint text-[13px] font-medium tracking-normal"> {unit}</span>}
       </div>
       <Spark values={spark} color={color} />
     </div>

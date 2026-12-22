@@ -853,7 +853,7 @@ test('the charts share one cursor: pointing at a time in one shows the line and 
   // the big chart in the dialog stands alone: it does not move the cursors behind it
   await page.getByTestId('chart-util-expand').click();
   await expect(page.getByTestId('chart-util-big')).toBeVisible();
-  await page.waitForFunction(() => document.getAnimations().every((a) => !String((a.effect as KeyframeEffect | null)?.pseudoElement ?? '').startsWith('::view-transition')));
+  await morphed(page);
   const big = (await page.getByTestId('chart-util-big').locator('.u-over').boundingBox())!;
   await page.mouse.move(big.x + big.width * 0.5, big.y + big.height * 0.5);
   await expect(page.getByTestId('chart-util-big-tip')).toBeVisible();
@@ -902,6 +902,9 @@ test('design text in the side panel: steps as a list, sources as short links', a
   await page.screenshot({ path: join(SHOTS, 'design-text.png') });
 });
 
+/** The morph of a chart is over. Its animations start a moment after the click, so having none does not say it is. */
+const morphed = (page: Page) => page.waitForFunction(() => !(document as Document & { activeViewTransition?: unknown }).activeViewTransition);
+
 test('a chart opens big in a dialog and closes again', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto('/app/?example=saas-uber&speed=1&autorun=1&theme=dark');
@@ -928,7 +931,7 @@ test('a chart opens big in a dialog and closes again', async ({ page }) => {
   // the big chart has the hover values too
   const over = (await big.locator('.u-over').boundingBox())!;
   // the morph is over before the pointer reaches the page again
-  await page.waitForFunction(() => document.getAnimations().every((a) => !String((a.effect as KeyframeEffect | null)?.pseudoElement ?? '').startsWith('::view-transition')));
+  await morphed(page);
   await page.mouse.move(over.x + over.width * 0.6, over.y + over.height * 0.5);
   await expect(page.getByTestId('chart-util-big-tip')).toBeVisible();
   // every series name fits inside the card: the legend wraps
@@ -944,7 +947,7 @@ test('a chart opens big in a dialog and closes again', async ({ page }) => {
   await expect(page.getByRole('dialog')).toBeHidden();
   await page.getByTestId('chart-latency-expand').click();
   // during the morph a click lands on the transition, not on the backdrop
-  await page.waitForFunction(() => document.getAnimations().every((a) => !String((a.effect as KeyframeEffect | null)?.pseudoElement ?? '').startsWith('::view-transition')));
+  await morphed(page);
   await page.mouse.click(8, 8);
   await expect(page.getByRole('dialog')).toBeHidden();
 });
@@ -1487,6 +1490,18 @@ test('share link: the design and the scenario open from the URL alone', async ({
   await expect(other.getByText(/打不開分享連結/)).toBeVisible();
   await other.close();
   expect(errors).toEqual([]);
+});
+
+test('a 1440 px window shows the three charts whole: no time axis cut off by a long title, none past the edge', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/app/?example=three-tier&lang=en');
+  const row = (await page.getByTestId('charts').boundingBox())!;
+  for (const id of ['chart-traffic', 'chart-latency', 'chart-util']) {
+    const card = (await page.getByTestId(id).boundingBox())!;
+    const plot = (await page.getByTestId(id).locator('.u-wrap').boundingBox())!;
+    expect(plot.y + plot.height, `${id}: the time axis is inside the card`).toBeLessThanOrEqual(card.y + card.height);
+    expect(card.x + card.width, `${id}: inside the row`).toBeLessThanOrEqual(row.x + row.width + 1);
+  }
 });
 
 test('metrics charts keep their width and scroll sideways; the right panel can be resized', async ({ page }) => {

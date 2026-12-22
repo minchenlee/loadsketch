@@ -126,7 +126,7 @@ function Label({ id, x, y, maxW, cls, delay, timeout, retries, bulkhead, fallbac
   if (!e && !timeout && !retries && !bulkhead && !fallback && !hedge && !fan) return null;
   return (
     <div
-      className={`sd-edge-label nodrag nopan num pointer-events-none absolute rounded-md px-1.5 py-0.5 text-[11.5px] leading-tight${cls}`}
+      className={`sd-edge-label nodrag nopan num pointer-events-none absolute rounded-md px-1 py-0.5 text-[11px] leading-tight${cls}`}
       style={{
         ...delay,
         // no wider than the space between the two cards: the parts go onto more lines instead

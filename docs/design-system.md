@@ -23,8 +23,11 @@ Token 定義在 `src/app/index.css` 的 `:root` 和 `:root.dark`。顏色值跟�
 | `--line`、`--line-strong` | 分隔線、邊框 |
 | `--ink`、`--ink-2`、`--ink-3` | 文字：主要、次要、輔助 |
 | `--accent` | 選取、主要按鈕、focus |
+| `--accent-ink` | Text and icons in the accent colour (on the dark theme `--accent` is too dark to read as text) |
 | `--ok`、`--warn`、`--bad` | 狀態。只用在狀態 |
 | `--cat-traffic` … `--cat-messaging` | 元件類別色。只用在元件的 icon、卡片和連接點 |
+| `--series-1` … `--series-8` | One chart line per component or instance (`PALETTE` in `src/app/ui.ts`). No green, orange or red: those mean a state. The order is fixed so that neighbours stay apart for colour-blind readers, checked on both themes. From the ninth line the colours repeat, dashed |
+| `--p50`, `--p95`, `--p99` | Latency percentiles: one measure at three depths, so one hue, stronger towards the tail |
 | `--edge` | 連線和箭頭 |
 | `--glass-bg` | 玻璃的底色（半透明的 `--panel`） |
 | `--glass-blur` | 玻璃的模糊（`backdrop-filter` 的值） |
@@ -46,7 +49,7 @@ Token 定義在 `src/app/index.css` 的 `:root` 和 `:root.dark`。顏色值跟�
 | 下拉選單和動作選單 | `.sd-menu` | |
 | Messages on the canvas (errors, notices, the read-through hint) | `.card.sd-over` in the `Messages` stack of `src/app/components/Canvas.tsx` | One stack: bottom of the canvas, on a phone its top. An error is shown in full, never cut, with a button to its cause |
 | 圖表的 hover 提示框 | `.sd-tip` | |
-| 對話框 | `.sd-backdrop` 包 `.sd-dialog` | 遮罩模糊後面的 app；對話框是厚玻璃 |
+| 對話框 | `.sd-backdrop` 包 `.sd-dialog` | 遮罩模糊後面的 app；對話框是厚玻璃. It is 96% opaque, because people read in it and the grey backdrop must not show through; the phone drawer is 93% for the same reason |
 
 新的浮層用 `--glass-bg` 加 `--glass-blur`。不要自己寫新的透明度和模糊值。
 
@@ -74,6 +77,8 @@ Token 定義在 `src/app/index.css` 的 `:root` 和 `:root.dark`。顏色值跟�
 | 時機 | 做法 | 在哪裡 |
 |---|---|---|
 | 按鈕被按下 | 縮到 0.955，放開彈回 | `.btn:active` |
+| A group or a `<details>` opens or closes | The arrow turns 90 degrees in 0.18 s, no spring | `.sd-chev`, `summary::before` |
+| The pointer is on a card that can be clicked | Bluer border, deeper shadow | `.sd-lift`, `.sd-practice-item` |
 | 開關切換 | 圓點用 `--spring` 移動 | `.sd-switch` |
 | 選單打開 | 從按鈕的角落放大出來（`sd-pop`） | `.sd-menu` |
 | 對話框打開、關閉 | 彈入；關閉時縮回 0.14 秒再移除 | `.sd-dialog`，`src/app/modal.ts` 的 `useExit()` |
@@ -133,6 +138,8 @@ Token 定義在 `src/app/index.css` 的 `:root` 和 `:root.dark`。顏色值跟�
 - **帶文字的按鈕最多 4 個**（範例、練習、課程、分享）。其他用 icon 或收進選單。「課程」是使用者要求加的（2026-11-18，連到 `/learn/`；寬度不到 1024px 只顯示圖示；手機在「更多」選單；embed 不顯示）；原本是 3 個，再加之前先改這條。
 - **對這份設計做的事**（新設計、開啟、匯入、存檔）放在設計名稱旁邊的檔案選單。
 - **設定一次就不常改的東西**（語言、深淺色）放在「更多」選單。
+- **A frame shows weight.** Links to other places (Examples, Practice, Course, GitHub) and menu buttons use `.btn-quiet`, with no frame. Actions on this design (Share) have one. The course and intro bars follow the same rule.
+- The design name looks like a title. Its frame shows on hover and while editing (`.sd-quiet-field`), and its width follows the text.
 - 新功能先問：它屬於檔案選單、更多選單，還是真的需要自己的按鈕？預設答案是選單。
 - 選單用 `src/app/components/Menu.tsx` 的 `Menu`。下拉選值用 `src/app/components/Select.tsx` 的 `Select`。
 
@@ -140,7 +147,12 @@ Token 定義在 `src/app/index.css` 的 `:root` 和 `:root.dark`。顏色值跟�
 
 | 需要 | 用這個 |
 |---|---|
-| 按鈕 | `.btn`；主要動作加 `.btn-primary`；開著的狀態加 `.btn-on` |
+| 按鈕 | `.btn`；主要動作加 `.btn-primary`；開著的狀態加 `.btn-on`; icon buttons in a bar and close buttons add `.btn-quiet` (a background on hover only) |
+| The name of a group in a list | `.sd-group-label` |
+| A slider for a ratio | `<input type="range">` with `.sd-range` and `--v` (the value, 0 to 1) |
+| A disclosure arrow | `ChevronRight` with `.sd-chev`; `<details>` has one already. No ▾ ▸ characters |
+| Met or missed | `.sd-verdict` |
+| A finding (for example the bottleneck) | `.card.sd-note-warn` |
 | 一組互斥或相關的小按鈕 | `.seg` 包 `.btn` |
 | 輸入框 | `.field` |
 | 下拉選值 | `src/app/components/Select.tsx` 的 `Select`（不用原生 `<select>`） |
@@ -168,7 +180,14 @@ Token 定義在 `src/app/index.css` 的 `:root` 和 `:root.dark`。顏色值跟�
 - **對話框**在手機上幾乎佔滿畫面；多欄的內容改成一欄（範例視窗的分類變成一列可以滑的按鈕）；標題列的說明文字換到標題下面一行（`.sd-dialog-head`、`.sd-dialog-sub`）。
 - 嵌入模式（`?embed=1`）不用手機版面。
 
-## 9. 改 UI 的檢查清單
+## 9. Charts (`src/app/components/Chart.tsx`)
+
+- Only horizontal grid lines (`--line`). The event marks are the only vertical lines, so they stand out.
+- A small chart's title stays on one line and is cut when it is too long (the tooltip and the big chart show it whole): a second line would push the time axis out of the card. What is in brackets is in quieter text.
+- With no data yet, the axes are faded.
+- A 1440 px window has room for the numbers on the left and three whole charts (each at least 360 px wide).
+
+## 10. 改 UI 的檢查清單
 
 1. 顏色和間距用 token，沒有寫死的值。
 2. 新的浮層用了 `--glass-bg` 和 `--glass-blur`；固定的面和資料沒有用玻璃。

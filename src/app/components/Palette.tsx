@@ -19,9 +19,9 @@ export function Palette() {
   const practice = problem || incident;
   return (
     <aside className="panel flex w-[232px] shrink-0 flex-col overflow-y-auto border-r" aria-label={t('Component')}>
-      <div className="px-3 pt-3 pb-1">
+      <div className="px-3.5 pt-3 pb-1">
         <div className="text-[15px] font-semibold">{t('Component')}</div>
-        <div className="faint text-[13px]">{t('Click to add it, connected to the selected component. Or drag it onto the canvas.')}</div>
+        <div className="faint mt-0.5 text-[13px] leading-snug">{t('Click to add it, connected to the selected component. Or drag it onto the canvas.')}</div>
         <button className="field mt-2 flex w-full cursor-pointer items-center gap-2 text-left" onClick={() => openFind()} data-testid="find-open">
           <Search size={14} className="faint shrink-0" />
           <span className="faint flex-1 truncate">{t('Find anything')}</span>
@@ -32,8 +32,8 @@ export function Palette() {
         const kinds = KIND_NAMES.filter((k) => KINDS[k].category === cat && !(practice && k === CUSTOM_KIND));
         if (!kinds.length) return null;
         return (
-          <div key={cat} className="px-2 pt-2">
-            <div className="faint px-1.5 pb-1 text-[13px] font-medium tracking-wide">{t(CATEGORY_LABEL[cat])}</div>
+          <div key={cat} className="px-2 pt-3">
+            <div className="sd-group-label px-1.5 pb-1">{t(CATEGORY_LABEL[cat])}</div>
             {kinds.map((k) => {
               const spec = KINDS[k];
               const Icon = ICONS[spec.icon];
@@ -61,7 +61,7 @@ export function Palette() {
         );
       })}
       <PresetList practice={practice} add={(p) => add(p.kind, { label: p.name, params: p.params })} />
-      <div className="faint mt-auto px-3 py-3 text-[13px] leading-relaxed">
+      <div className="faint mt-auto px-3.5 py-3 text-[13px] leading-relaxed">
         {t('Drag from the dot on the right of a node to another node to make a call, or let go over empty space to pick a new component. Select a part and press Delete to remove it.')}
       </div>
     </aside>
@@ -105,11 +105,11 @@ function PresetList({ practice, add }: { practice: boolean; add: (p: Preset) => 
   return (
     <div className="px-2 pt-3" data-testid="presets">
       <div className="flex items-center gap-1 px-1.5 pb-1">
-        <div className="faint flex-1 text-[13px] font-medium tracking-wide">{t('My presets')}</div>
-        <button className="btn px-1.5 py-0.5" onClick={exportAll} disabled={!all.length} title={t('Save all presets to one file')} aria-label={t('Export presets')} data-testid="presets-export">
+        <div className="sd-group-label flex-1">{t('My presets')}</div>
+        <button className="btn btn-quiet px-1.5 py-0.5" onClick={exportAll} disabled={!all.length} title={t('Save all presets to one file')} aria-label={t('Export presets')} data-testid="presets-export">
           <Download size={13} />
         </button>
-        <button className="btn px-1.5 py-0.5" onClick={() => file.current?.click()} title={t('Add presets from a file')} aria-label={t('Import presets')} data-testid="presets-import">
+        <button className="btn btn-quiet px-1.5 py-0.5" onClick={() => file.current?.click()} title={t('Add presets from a file')} aria-label={t('Import presets')} data-testid="presets-import">
           <FileInput size={13} />
         </button>
         <input

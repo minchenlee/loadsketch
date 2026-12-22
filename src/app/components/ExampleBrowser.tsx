@@ -41,7 +41,7 @@ export function ExampleBrowser({ onClose }: { onClose: () => void }) {
   const navBtn = (id: string, label: string, n: number) => (
     <button
       key={id}
-      className={`flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-[14px] ${cat === id && !needle ? 'bg-[var(--accent-soft)] font-medium text-[var(--accent)]' : 'hover:bg-[var(--panel-2)]'}`}
+      className={`flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-[14px] ${cat === id && !needle ? 'bg-[var(--accent-soft)] font-medium text-[var(--accent-ink)]' : 'hover:bg-[var(--panel-2)]'}`}
       onClick={() => {
         setCat(id);
         setQ('');
@@ -63,7 +63,7 @@ export function ExampleBrowser({ onClose }: { onClose: () => void }) {
             <Search size={14} className="faint shrink-0" />
             <input ref={search} className="w-full bg-transparent outline-none" placeholder={t('Search examples')} value={q} onChange={(e) => setQ(e.target.value)} aria-label={t('Search examples')} />
           </label>
-          <button className="btn ml-auto" onClick={close} aria-label={t('Close')}>
+          <button className="btn btn-quiet ml-auto px-1.5" onClick={close} aria-label={t('Close')}>
             <X size={16} />
           </button>
         </div>
@@ -76,7 +76,7 @@ export function ExampleBrowser({ onClose }: { onClose: () => void }) {
               if (!own.length) return null;
               return (
                 <div key={tier.id} className="sd-ex-tier pb-1.5" data-testid={`tier-${tier.id}`}>
-                  <div className="sd-ex-tier-name faint px-2.5 pb-0.5 pt-1.5 text-[11px] font-semibold uppercase tracking-wide" title={t(tier.help)}>
+                  <div className="sd-ex-tier-name sd-group-label px-2.5 pb-1 pt-1.5" title={t(tier.help)}>
                     {t(tier.label)}
                   </div>
                   {own.map((c) => navBtn(c.id, t(c.label), c.examples.length))}
@@ -104,7 +104,7 @@ export function ExampleBrowser({ onClose }: { onClose: () => void }) {
                 const pair = pairOf(k);
                 const other = pair ? (pair[0] === k ? pair[1] : pair[0]) : null;
                 return (
-                  <div key={k} className={`card flex flex-col transition-colors hover:border-[var(--accent)] ${k === current ? 'border-[var(--accent)]' : ''}`}>
+                  <div key={k} className={`card sd-lift flex flex-col ${k === current ? 'border-[var(--accent)]' : ''}`}>
                   <button
                     className="flex flex-1 flex-col gap-1.5 p-3 text-left"
                     onClick={() => {
@@ -119,7 +119,7 @@ export function ExampleBrowser({ onClose }: { onClose: () => void }) {
                       {(needle || cat === ALL) && <span className="faint">{t(catOf(k)?.label ?? '')}</span>}
                       <span className="faint">{t('Scenario: {name}', { name: sc?.name ? t(sc.name) : t('Steady traffic') })}</span>
                       {lesson && (
-                        <span className="flex items-center gap-1 font-medium" style={{ color: 'var(--accent)' }}>
+                        <span className="flex items-center gap-1 font-medium" style={{ color: 'var(--accent-ink)' }}>
                           <GraduationCap size={13} />
                           {t('Questions + challenges')}
                         </span>
@@ -135,7 +135,7 @@ export function ExampleBrowser({ onClose }: { onClose: () => void }) {
                   {pair && other && EXAMPLES[other] && (
                     <button
                       className="flex items-center gap-1.5 border-t border-[var(--line)] px-3 py-1.5 text-left text-[13px] font-medium hover:bg-[var(--panel-2)]"
-                      style={{ color: 'var(--accent)' }}
+                      style={{ color: 'var(--accent-ink)' }}
                       onClick={() => {
                         useApp.getState().compareExamples(pair[0], pair[1], k);
                         close();

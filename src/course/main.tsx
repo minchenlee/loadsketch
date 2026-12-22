@@ -125,7 +125,7 @@ function Bar({ lang, theme, onLang, onTheme, onHome, onGlossary, charts, panel }
         <span className="course-wide text-[16px] font-semibold">loadsketch</span>
       </a>
       {onHome ? (
-        <button className="btn min-w-0" onClick={onHome} data-testid="course-home">
+        <button className="btn btn-quiet min-w-0" onClick={onHome} data-testid="course-home">
           <ArrowLeft size={16} className="shrink-0" />
           <span className="truncate">{t('All lessons')}</span>
         </button>
@@ -152,21 +152,21 @@ function Bar({ lang, theme, onLang, onTheme, onHome, onGlossary, charts, panel }
           )}
         </button>
       )}
-      <button className="btn ml-auto shrink-0" onClick={onGlossary} aria-label={t('Glossary')} title={t('Glossary')} data-testid="course-glossary-open">
+      <button className="btn btn-quiet ml-auto shrink-0" onClick={onGlossary} aria-label={t('Glossary')} title={t('Glossary')} data-testid="course-glossary-open">
         <BookOpen size={16} />
         <span className="course-wide">{t('Glossary')}</span>
       </button>
       {charts && (
-        <button className={`btn shrink-0 ${charts.on ? 'btn-on' : ''}`} onClick={charts.toggle} aria-pressed={charts.on} aria-label={t('Charts')} title={t('Charts under the canvas: requests, latency and how busy each component is, over time')} data-testid="course-charts">
+        <button className={`btn btn-quiet shrink-0 ${charts.on ? 'btn-on' : ''}`} onClick={charts.toggle} aria-pressed={charts.on} aria-label={t('Charts')} title={t('Charts under the canvas: requests, latency and how busy each component is, over time')} data-testid="course-charts">
           <ChartLine size={16} />
           <span className="course-wide">{t('Charts')}</span>
         </button>
       )}
-      <LangMenu lang={lang} pick={onLang} testid="course-lang" labelClass="course-wide" />
-      <button className="btn shrink-0" onClick={onTheme} aria-label={t('Dark / light')} title={t('Dark / light')} data-testid="course-theme">
+      <LangMenu lang={lang} pick={onLang} testid="course-lang" className="btn btn-quiet shrink-0" labelClass="course-wide" />
+      <button className="btn btn-quiet shrink-0" onClick={onTheme} aria-label={t('Dark / light')} title={t('Dark / light')} data-testid="course-theme">
         {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
       </button>
-      <a className="btn shrink-0" href={REPO} target="_blank" rel="noopener noreferrer" aria-label="GitHub" title={t('View the source on GitHub')} data-testid="course-github">
+      <a className="btn btn-quiet shrink-0" href={REPO} target="_blank" rel="noopener noreferrer" aria-label="GitHub" title={t('View the source on GitHub')} data-testid="course-github">
         <GithubMark size={16} />
       </a>
       <a className="btn btn-primary course-wide shrink-0" href={APP}>
@@ -260,7 +260,7 @@ function GlossaryDialog({ onClose, onOpenLesson }: { onClose: () => void; onOpen
               {needle ? t('{n} of {all}', { n: shown.length, all: items.length }) : items.length}
             </span>
           )}
-          <button className="btn ml-auto shrink-0" onClick={close} aria-label={t('Close')}>
+          <button className="btn btn-quiet ml-auto shrink-0 px-1.5" onClick={close} aria-label={t('Close')}>
             <X size={16} />
           </button>
         </div>

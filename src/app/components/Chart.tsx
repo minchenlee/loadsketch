@@ -228,6 +228,10 @@ function ChartDialog({ name, onClose, ...props }: ChartProps & { name: string; o
 }
 
 function ChartCard({ title, series, data, height = 150, yMax, unit, testId, big, action, transitionName, cardRef, marks }: ChartProps & { big?: boolean; action?: ReactNode; transitionName?: string; cardRef?: Ref<HTMLDivElement> }) {
+  // "Latency (successful requests)": what is in brackets is a quieter second part
+  const cut = title.search(/ ?[(（]/);
+  const [name, detail] = cut > 0 ? [title.slice(0, cut), title.slice(cut)] : [title, ''];
+  const empty = (data[0]?.length ?? 0) === 0;
   const box = useRef<HTMLDivElement>(null);
   const plot = useRef<uPlot | null>(null);
   const tip = useRef<HTMLDivElement>(null);
@@ -246,9 +250,9 @@ function ChartCard({ title, series, data, height = 150, yMax, unit, testId, big,
     const el = box.current;
     if (!el) return;
     const ink = resolve('var(--ink-3)');
-    const grid = resolve('var(--line-strong)');
+    const grid = resolve('var(--line)');
     // a whole px size: uPlot scales only the digits before "px" for the screen, so 10.5px became 10.10px
-    const axis = { stroke: ink, grid: { stroke: grid, width: 1, dash: [3, 4] }, ticks: { stroke: grid, width: 1, size: 4 }, font: '13px -apple-system, sans-serif' };
+    const axis = { stroke: ink, grid: { stroke: grid, width: 1 }, ticks: { show: false }, gap: 7, font: '12px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif' };
     const opts: uPlot.Options = {
       width: el.clientWidth || 300,
       height,
@@ -270,7 +274,8 @@ function ChartCard({ title, series, data, height = 150, yMax, unit, testId, big,
       },
       scales: { x: { time: false, range: (_u, min, max) => (min == null || max == null ? [0, 10] : min === max ? [min - 1, max + 1] : [min, max]) }, y: yMax !== undefined ? { range: [0, yMax] } : { range: (_u, _min, max) => [0, max > 0 ? max * 1.1 : 1] } },
       axes: [
-        { ...axis, size: 28, incrs: (_u, _i, min, max) => timeIncrs(max - min), values: (u, v) => v.map((x) => fmtAxisTime(x, (u.scales.x.max ?? 0) - (u.scales.x.min ?? 0) > LONG_RUN_S)) },
+        // no upright grid lines: the event marks are the only ones, so they stand out
+        { ...axis, grid: { show: false }, size: 28, incrs: (_u, _i, min, max) => timeIncrs(max - min), values: (u, v) => v.map((x) => fmtAxisTime(x, (u.scales.x.max ?? 0) - (u.scales.x.min ?? 0) > LONG_RUN_S)) },
         { ...axis, size: 44, values: (_u, v) => v.map((x) => (unit === '%' ? `${Math.round(x * 100)}%` : x >= 1000 ? `${x / 1000}k` : `${x}`)) },
       ],
       series: [
@@ -315,13 +320,17 @@ function ChartCard({ title, series, data, height = 150, yMax, unit, testId, big,
       data-testid={testId}
     >
       <div className={`flex items-start justify-between gap-2 ${big ? 'mb-2' : 'mb-0.5'}`}>
-        <div className={big ? 'text-[17px] font-semibold' : 'muted text-[14px] font-medium'}>{title}</div>
+        {/* a small chart's title stays on one line: a second line would push the time axis out of the card */}
+        <div className={big ? 'text-[17px] font-semibold' : 'min-w-0 truncate text-[14px] font-medium'} title={big ? undefined : title}>
+          {name}
+          {detail && <span className={`faint font-normal ${big ? 'text-[15px]' : 'text-[13px]'}`}>{detail}</span>}
+        </div>
         {action}
       </div>
       <div className="relative" ref={holder} onMouseMoveCapture={() => (quiet.current = false)} onMouseLeave={() => tip.current && (tip.current.style.display = 'none')}>
-        <div ref={box} />
+        <div ref={box} className={empty ? 'sd-plot-empty' : undefined} />
         <div ref={tip} className="sd-tip" role="tooltip" data-testid={testId ? `${testId}-tip` : undefined} />
-        {(data[0]?.length ?? 0) === 0 && (
+        {empty && (
           <div className="faint pointer-events-none absolute inset-0 flex items-center justify-center pb-6 text-[14px]">{t('No data yet')}</div>
         )}
       </div>

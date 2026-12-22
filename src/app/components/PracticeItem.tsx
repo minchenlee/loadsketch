@@ -10,13 +10,10 @@ export function PracticeItem({ title, about, best, on, onClick, testId }: { titl
       aria-current={on ? 'true' : undefined}
       data-testid={testId}
     >
-      <span className="min-w-0">
-        <span className="block text-[14px] font-semibold leading-snug">{title}</span>
-        <span className="muted mt-0.5 line-clamp-2 text-[13px] leading-snug">{about}</span>
-      </span>
+      <span className="sd-practice-title text-[14px] font-semibold leading-snug">{title}</span>
       <span className="sd-practice-state num">
         {on ? (
-          <span style={{ color: 'var(--accent)' }} className="flex items-center gap-1">
+          <span style={{ color: 'var(--accent-ink)' }} className="flex items-center gap-1">
             <Play size={11} />
             {t('In progress')}
           </span>
@@ -29,6 +26,8 @@ export function PracticeItem({ title, about, best, on, onClick, testId }: { titl
           <span className="faint">{t('not done')}</span>
         )}
       </span>
+      {/* under both: the text has the card's whole width */}
+      <span className="sd-practice-about muted text-[13px] leading-snug"><span className="line-clamp-2">{about}</span></span>
     </button>
   );
 }
