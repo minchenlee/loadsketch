@@ -236,6 +236,9 @@ describe('review fixes', () => {
     const b = two.runToEnd();
     const near = (x: number, y: number) => expect(Math.abs(x - y) / y).toBeLessThan(0.25);
     near(b.nodes.db.divergentWrites!, a.nodes.db.divergentWrites!);
+    // the sentence in the timeline says the full-size number too, not the 1/k the run counted
+    const said = b.timeline.find((e) => e.type === 'divergence')!;
+    expect(Number(/(\d+)/.exec(said.text)![1])).toBe(said.count);
     near(b.nodes.db.rywMisses!, a.nodes.db.rywMisses!);
     const cross = (r: typeof a) => Object.values(r.edges).reduce((t, e) => t + (e.crossRegion ?? 0), 0);
     near(cross(b), cross(a));

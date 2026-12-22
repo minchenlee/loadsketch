@@ -95,6 +95,7 @@ node scripts/check-agents-md.ts
 - **情境事件**（down、slow、spike、shift、rollout…）：`scheduleEvents()`、`scheduleShift()`、`scheduleRollout()`。
 - **DNS**：`scheduleDnsChecks()`、`dnsPick()`。
 - **結果和瓶頸說明**：`resultRaw()`、`why()`、`explain()`。
+- **Text in a result** (timeline, bottleneck, default names, roles): write `msg('…', { … })` or `phrase([…])` (`src/engine/text.ts`), never a translated sentence: the worker has no language. `say()` and `sayResult()` in `src/i18n/say.ts` put it into words on the page and in the CLI. A count of requests or writes inside a text is multiplied by `scalePlan.k` where the text is made.
 - 排隊理論的對照：`src/engine/theory.ts` 的 `mgc()`、`erlangC()`。
 
 改完：先 `npm run test:quick`，再 `npx vitest run tests/golden.test.ts`。只有你想改的那些範例雜湊變了，才是對的。

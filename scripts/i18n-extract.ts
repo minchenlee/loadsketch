@@ -89,8 +89,8 @@ function walk(dir: string, out: string[]): string[] {
   return out;
 }
 
-// t('…'), t("…"), t(`…`) and tx(…): the first argument must be a plain literal
-const CALL = /\btx?\(\s*('(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"|`(?:[^`\\$]|\\.)*`)/g;
+// t('…'), t("…"), t(`…`), tx(…) and msg(…) (src/engine/text.ts): the first argument must be a plain literal
+const CALL = /\b(?:tx?|msg)\(\s*('(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"|`(?:[^`\\$]|\\.)*`)/g;
 const unquote = (lit: string) => {
   const body = lit.slice(1, -1);
   return body.replace(/\\(.)/g, (_, c: string) => (c === 'n' ? '\n' : c));
@@ -100,9 +100,9 @@ let bad = 0;
 for (const f of files) {
   const src = readFileSync(f, 'utf8');
   for (const m of src.matchAll(CALL)) add(unquote(m[1]));
-  // a t() whose first argument is not a literal cannot be extracted
-  for (const m of src.matchAll(/\bt\(\s*`[^`]*\$\{/g)) {
-    console.error(`${f}: t() with an interpolated template; use {name} placeholders: ${m[0]}`);
+  // a t() or msg() whose first argument is not a literal cannot be extracted
+  for (const m of src.matchAll(/\b(?:t|msg)\(\s*`[^`]*\$\{/g)) {
+    console.error(`${f}: t() or msg() with an interpolated template; use {name} placeholders: ${m[0]}`);
     bad++;
   }
 }

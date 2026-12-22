@@ -560,7 +560,7 @@ export const useApp = create<AppState>((set, get) => {
     }
     resetLive();
     set({ status: 'running', finishing: false, result: null, windows: [], timeline: [], tView: 0, error: null, limit: null, ran: { design: d, scenario: get().scenario } });
-    send({ type: 'start', design: d, scenario: get().scenario, speed: get().speed, lang: get().lang });
+    send({ type: 'start', design: d, scenario: get().scenario, speed: get().speed });
   },
   pause: (p) => {
     if ((get().status !== 'running' && get().status !== 'paused') || get().finishing) return;
