@@ -11,7 +11,7 @@ async function load(): Promise<Lang> {
     return l;
   } catch (e) {
     console.warn('[i18n] cannot load the page language:', e);
-    return 'en'; // the page works in English, and the menu can still choose `l`
+    return 'en'; // the page works, and says it is, in English
   }
 }
 export const pageLang: Lang = await load();

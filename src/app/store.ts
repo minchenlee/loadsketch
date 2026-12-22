@@ -631,7 +631,7 @@ export const useApp = create<AppState>((set, get) => {
     }
     doc = { ...doc, name: swap(doc.name, untitledBefore, t(UNTITLED)) };
     set({ lang: l, doc, nodes, status: 'idle', finishing: false, result: null, windows: [], timeline: [], tView: 0, error: null, ...withIssues(doc, nodes, get().edges) });
-  }, () => set({ error: t('Cannot load the language. Check the connection and try again.') })),
+  }, () => set({ error: t('Cannot load the language. Check the connection, reload the page and try again.') })),
   togglePanel: (p) => {
     const panels = { ...get().panels, [p]: !get().panels[p] };
     try {

@@ -47,7 +47,7 @@ for (const p of PAGES) {
   });
 }
 
-test('when the Chinese catalog cannot be fetched, the simulator keeps its language and says so; a later try works', async ({ page }) => {
+test('when the Chinese catalog cannot be fetched, the simulator keeps its language and says so; it works after a reload', async ({ page }) => {
   await page.route(CATALOG, (r) => r.abort());
   await page.goto('/app/?example=three-tier&lang=en');
   const choose = async () => {
@@ -58,11 +58,13 @@ test('when the Chinese catalog cannot be fetched, the simulator keeps its langua
   await expect(page.getByText('Cannot load the language.')).toBeVisible();
   await expect(page.locator('html')).toHaveAttribute('lang', 'en');
   await expect(page.getByTestId('run')).toContainText('Run');
-  // a page that opens in Chinese still works, in English, and can change to Chinese later
+  // a page that opens in Chinese still works, in English
   await page.goto('/app/?example=three-tier&lang=zh-TW');
   await expect(page.getByTestId('run')).toContainText('Run');
   await expect(page.locator('html')).toHaveAttribute('lang', 'en');
   await page.unroute(CATALOG);
+  // many browsers remember a failed import until the page is reloaded
+  await page.goto('/app/?example=three-tier&lang=en');
   await choose();
   await expect(page.getByTestId('run')).toContainText('執行');
   await expect(page.locator('[data-node]').first()).toContainText(/[一-鿿]/);

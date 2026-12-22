@@ -160,7 +160,7 @@ export const scenarioNameFromZh = (name: string): string | undefined => (Object.
 export const langLoaded = (l: Lang): boolean => catalogs.has(l) || typeof LOCALES.get(l)?.messages !== 'function';
 
 const loading = new Map<Lang, Promise<void>>();
-/** Fetches the catalog of a language. Rejects when it cannot; a later call tries again. */
+/** Fetches the catalog of a language. Rejects when it cannot. A later call tries again, but many browsers remember a failed import until the page is reloaded. */
 export function loadLang(l: Lang): Promise<void> {
   const messages = LOCALES.get(l)?.messages;
   if (typeof messages !== 'function' || catalogs.has(l)) return Promise.resolve();
