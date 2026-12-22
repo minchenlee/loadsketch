@@ -26,6 +26,7 @@ loadsketch is a system design simulator for learning: use it to prepare for syst
 - **Discrete-event simulation.** Queues, timeouts, retries with backoff and retry budgets, circuit breakers and failures. Queueing theory values (M/G/c) are shown next to the simulated results.
 - **Find limit.** Raises steady traffic step by step until the design stops meeting its SLO (`p99 <= 1000 ms`, error rate `<= 1%`), and marks what breaks first.
 - **"Why it happened".** After every run, the simulator tells the story of the run in time order: overload, retries that multiply the load, failures, recovery or a stuck system.
+- **Find a fix.** Runs the same scenario again with one change at a time, then ranks what fixes it, what only helps and what makes it worse, with the cost of each. When no single change is enough, it tries pairs.
 - **48 examples.** Retry storm, cache stampede, gray failure, split brain, a bad config push, poison messages and more, each with a scenario and what to look at. Four come in pairs, the problem and the same system with a fix (retry storm and retry budget, for one), and a pair opens side by side.
 - **Terraform import.** Turn Terraform plan JSON into a design (ECS, Lambda, RDS, Aurora, SQS, ElastiCache, CloudFront and more). The import checks capacity first, and each finding runs as a scenario.
 

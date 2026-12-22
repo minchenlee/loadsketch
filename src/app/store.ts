@@ -34,6 +34,7 @@ import { VERSIONS_KEY, loadVersions, newId, sameRun, summarize, updateVersions, 
 import { seriesOf, type CompareItem } from './compare.ts';
 import { curves } from './curves.ts';
 import type { LimitMark } from './findLimit.ts';
+import type { RunData } from '../learn/metrics.ts';
 
 /** localStorage, or undefined where it is blocked (private mode in some browsers). */
 function storage(): Storage | undefined {
@@ -205,6 +206,17 @@ export interface AppState {
   openLimit: () => void;
   closeLimit: () => void;
   setLimit: (m: LimitMark | null) => void;
+  /** The "find a fix" panel is open, on this finished run (src/learn/fix.ts). It and the limit panel
+   *  use the same place: opening one closes the other. */
+  fixOpen: boolean;
+  /** Goes up with every search started: the panel starts afresh for each one. */
+  fixKey: number;
+  fixRun: RunData | null;
+  /** Search for a fix of the run on screen (the panel opens on it). */
+  openFix: () => void;
+  closeFix: () => void;
+  /** Gives the canvas the settings of `d`, a changed copy of the design on it (same components and calls): one undo step. */
+  applySettings: (d: Design) => void;
 
   load: (d: Design, origin?: () => Design) => void;
   /** Load a design from `loadsketch import terraform` (in the browser) with its checks. */
@@ -313,6 +325,10 @@ function loadPanels(): Panels {
 export const UNTITLED = tx('Untitled design');
 const empty: Design = { schema: DESIGN_SCHEMA, name: t(UNTITLED), nodes: [], edges: [] };
 
+/** The settings that differ from `a` in `b`. */
+const changed = (a: object = {}, b: object = {}): Record<string, unknown> =>
+  Object.fromEntries(Object.entries(b).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify((a as Record<string, unknown>)[k])));
+
 function withIssues(doc: Design, nodes: SdNode[], edges: SdEdge[]) {
   return { issues: checkDesign(toDesign(doc, nodes, edges)) };
 }
@@ -398,9 +414,40 @@ export const useApp = create<AppState>((set, get) => {
   limitOpen: false,
   limitKey: 0,
   limit: null,
-  openLimit: () => set({ limitOpen: true, limitKey: get().limitKey + 1, limit: null }),
+  openLimit: () => set({ limitOpen: true, fixOpen: false, limitKey: get().limitKey + 1, limit: null }),
   closeLimit: () => set({ limitOpen: false }),
   setLimit: (limit) => set({ limit }),
+  fixOpen: false,
+  fixKey: 0,
+  fixRun: null,
+  openFix: () => {
+    const { ran, result, windows, status } = get();
+    if (!ran || !result || status !== 'done') return;
+    set({ fixOpen: true, fixKey: get().fixKey + 1, fixRun: { ...ran, result, windows }, limitOpen: false, limit: null });
+  },
+  closeFix: () => set({ fixOpen: false }),
+  applySettings: (d) => {
+    record();
+    const node = new Map(d.nodes.map((n) => [n.id, n]));
+    const edge = new Map(d.edges.map((e) => [edgeId(e), e]));
+    const nodes = get().nodes.map((n) => {
+      const to = node.get(n.id);
+      if (!to || JSON.stringify(to.params) === JSON.stringify(n.data.node.params)) return n;
+      const was = n.data.node;
+      const next: DesignNode = { ...was, params: structuredClone(to.params) };
+      if (was.source) next.source = { ...was.source, params: editedSources(was.source.params, changed(was.params, to.params)) };
+      return { ...n, data: { node: next } };
+    });
+    const edges = get().edges.map((e) => {
+      const to = edge.get(e.id);
+      const was = e.data!.edge;
+      if (!to || JSON.stringify(to) === JSON.stringify(was)) return e;
+      const next: DesignEdge = structuredClone(to);
+      if (was.source) next.source = { ...was.source, params: editedSources(was.source.params, changed({ ...was }, { ...to })) };
+      return { ...e, data: { edge: next } };
+    });
+    set({ nodes, edges, dirty: true, ...withIssues(get().doc, nodes, edges) });
+  },
 
   load: (d, origin) => {
     get().stop();
@@ -411,7 +458,7 @@ export const useApp = create<AppState>((set, get) => {
     // A loaded design ends the last error; a scenario made for the old design (an event on a node this
     // one does not have) would stop every run, so it goes back to the default.
     const fits = (() => { const v = parseDesign(d); return !v.ok || parseScenario(get().scenario, v.value).ok; })();
-    set({ past: [], future: [], doc: d, nodes, edges, selected: null, throughHint: null, dirty: false, example: null, origin: origin ?? null, loads: get().loads + 1, result: null, windows: [], timeline: [], tView: 0, ran: null, guesses: {}, guessesLogged: false, loggedGuesses: [], error: null, ...(fits ? {} : { scenario: defaultScenario() }), ...withIssues(d, nodes, edges) });
+    set({ past: [], future: [], doc: d, nodes, edges, selected: null, fixOpen: false, throughHint: null, dirty: false, example: null, origin: origin ?? null, loads: get().loads + 1, result: null, windows: [], timeline: [], tView: 0, ran: null, guesses: {}, guessesLogged: false, loggedGuesses: [], error: null, ...(fits ? {} : { scenario: defaultScenario() }), ...withIssues(d, nodes, edges) });
   },
   loadImport: (file, d, findings) => {
     get().load(d);
