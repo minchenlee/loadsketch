@@ -12,7 +12,7 @@ import { useApp } from '../store.ts';
 import { assumptionsOf, sloOf, type Design, type Scenario } from '../../core/index.ts';
 import { finalMark, limitLines, limitProblems, limitReply, NO_WORK, STEP_SHOW_MS, type LimitState } from '../findLimit.ts';
 import { importMessage } from '../../i18n/importMessages.ts';
-import { getLang, t, tx } from '../../i18n/index.ts';
+import { t, tx } from '../../i18n/index.ts';
 import type { LimitReply, LimitRequest } from '../../worker/limit.worker.ts';
 
 const VERDICT = { pass: tx('Holds'), fail: tx('Does not hold'), insufficient: tx('Insufficient data') } as const;
@@ -89,7 +89,7 @@ export function FindLimit() {
       setS((x) => (x.phase === 'running' ? { ...x, phase: 'error', error: ev.message || t('could not start') } : x));
       stop(w);
     };
-    const req: LimitRequest = { lang: getLang(), design, scenario };
+    const req: LimitRequest = { design, scenario };
     w.postMessage(req);
     return () => stop(w);
   }, [design, scenario, problems]);

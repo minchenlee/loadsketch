@@ -31,13 +31,14 @@ describe('i18n catalog', () => {
   it('t() fills placeholders, strips @@context, falls back to English, and preserves unknown Chinese in zh-TW while translating legacy ids in en', () => {
     expect(t('Second {at}: traffic {m}×{span}', { at: 20, m: 3, span: '' })).toBe('第 20 秒流量變 3 倍');
     // a new id the extractor added with empty Chinese: shown in English, without the @@context
-    ZH['Missing message {x}@@ctx'] = '';
+    const zh = ZH['{s} s@@at'];
+    ZH['{s} s@@at'] = '';
     try {
-      expect(t('Missing message {x}@@ctx', { x: 1 })).toBe('Missing message 1');
+      expect(t('{s} s@@at', { s: 1 })).toBe('1 s');
       setLang('en');
-      expect(t('Missing message {x}@@ctx', { x: 1 })).toBe('Missing message 1');
+      expect(t('{s} s@@at', { s: 1 })).toBe('1 s');
     } finally {
-      delete ZH['Missing message {x}@@ctx'];
+      ZH['{s} s@@at'] = zh;
     }
     expect(t('Off@@not-used')).toBe('Off');
     expect(t('primary')).toBe('primary');

@@ -8,7 +8,8 @@ export interface LocaleInfo {
 }
 
 export interface LocaleDefinition extends LocaleInfo {
-  messages: Record<string, string>;
+  /** English message id → text, or a function that fetches them (a large catalog stays out of the first download). */
+  messages: Record<string, string> | (() => Promise<Record<string, string>>);
 }
 
 /** Shared file filter: only TypeScript modules (excluding declaration files). */
@@ -101,11 +102,12 @@ export function parseLocaleModule(mod: unknown, file: string): { ok: true; local
     return { ok: false, error: `${file}: "wordSeparator" must be a string` };
   }
 
-  if (!isRecord(candidate.messages)) {
+  const lazy = typeof candidate.messages === 'function';
+  if (!lazy && !isRecord(candidate.messages)) {
     return { ok: false, error: `${file}: "messages" must be an object` };
   }
 
-  for (const [k, v] of Object.entries(candidate.messages)) {
+  for (const [k, v] of lazy ? [] : Object.entries(candidate.messages as Record<string, unknown>)) {
     if (typeof v !== 'string') {
       return { ok: false, error: `${file}: messages[${JSON.stringify(k)}] must be a string` };
     }
@@ -119,7 +121,7 @@ export function parseLocaleModule(mod: unknown, file: string): { ok: true; local
       intlLocale,
       htmlLang,
       wordSeparator: candidate.wordSeparator,
-      messages: candidate.messages as Record<string, string>,
+      messages: candidate.messages as LocaleDefinition['messages'],
     },
   };
 }

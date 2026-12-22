@@ -15,7 +15,9 @@ import { Histogram, type LatencySummary } from './histogram.ts';
 import { KeySampler, keyBucket, makeRng, sampleDuration, sampleExp, type Rng } from './rng.ts';
 import { ekm1, mgc } from './theory.ts';
 import { ROLLOUT_KINDS, planScale, scaleDesign, scaleLive, scaleResult, scaleWindow, type ScalePlan } from './scale.ts';
-import { getLocaleInfo, t, tx } from '../i18n/index.ts';
+import { tx } from '../i18n/index.ts';
+import { sayResult, sayTimeline } from '../i18n/say.ts';
+import { msg, phrase, type EngineText } from './text.ts';
 import { KINDS, STORE_KINDS, fanoutApplies, resolveParams, type Dist, type ResolvedParams } from '../schema/kinds.ts';
 import {
   RESULT_SCHEMA,
@@ -314,7 +316,7 @@ class Instance {
   kept = false;
   /** Active connections from load balancers (for least_conn / p2c). */
   active = 0;
-  role = ''; // 'primary' | 'replica' | 'shard-2 primary' ... for display
+  role: EngineText = ''; // 'primary' | 'replica' | 'shard-2 primary' ... for display
   /** Region the instance runs in (a database's replicas can be in another region than its primary). */
   region: string | undefined;
   /** Times it went down (a failover checks that the primary is still down from the same crash). */
@@ -777,7 +779,7 @@ interface DnsTarget {
 class NodeRT {
   id: string;
   kind: string;
-  label: string;
+  label: EngineText;
   region: string | undefined;
   replicaRegion: string | undefined;
   /** Database: which instance of each shard is the primary now (offset in the shard; failover changes it). */
@@ -868,7 +870,7 @@ class NodeRT {
   constructor(n: DesignNode, seed: number) {
     this.id = n.id;
     this.kind = n.kind;
-    this.label = n.label ?? (KINDS[n.kind] ? t(KINDS[n.kind].label) : n.id);
+    this.label = n.label ?? (KINDS[n.kind] ? msg(KINDS[n.kind].label) : n.id);
     this.region = n.region;
     this.replicaRegion = n.replicaRegion;
     this.p = resolveParams(n.kind, n.params as Record<string, unknown> | undefined);
@@ -952,18 +954,19 @@ export interface LiveNode {
   depth?: number;
 }
 
-export interface TimelineEvent {
+/** `T`: its texts. The simulation keeps ids and arguments (EngineText); the page and the CLI read strings. */
+export interface TimelineEvent<T = string> {
   t: number; // seconds
   node?: string;
   type: string;
-  text: string;
+  text: T;
   /** A divergence entry: the writes it reports. */
   count?: number;
 }
 
-export interface NodeResult {
+export interface NodeResult<T = string> {
   kind: string;
-  label: string;
+  label: T;
   arrivals: number;
   rps: number;
   ok: number;
@@ -1016,8 +1019,8 @@ export interface NodeResult {
   peakUtilization?: number;
   peakAtS?: number;
   peakQueue?: number;
-  instances?: { idx: number; role: string; utilization: number; avgQueue: number; started: number; waitMs: number; theory?: TheoryRow }[];
-  theory?: TheoryRow;
+  instances?: { idx: number; role: T; utilization: number; avgQueue: number; started: number; waitMs: number; theory?: TheoryRow<T> }[];
+  theory?: TheoryRow<T>;
   /** Jobs dropped before they started because their deadline had passed (deadline propagation); queue: messages past their TTL. */
   expired?: number;
   /** Queue (at-least-once): messages made visible again, processed twice, and moved to the dead-letter queue. */
@@ -1029,7 +1032,7 @@ export interface NodeResult {
   function?: { limit: number; provisioned: number; peakEnvs: number; endEnvs: number; coldStarts: number; throttles: number };
 }
 
-export interface TheoryRow {
+export interface TheoryRow<T = string> {
   model: string;
   servers: number;
   lambdaPerSec: number;
@@ -1039,10 +1042,10 @@ export interface TheoryRow {
   waitMs: number | null; // null = unstable (ρ ≥ 1)
   simWaitMs: number;
   simPWait: number;
-  note?: string;
+  note?: T;
 }
 
-export interface SimResult {
+export interface SimResult<T = string> {
   schema: typeof RESULT_SCHEMA;
   design: string;
   scenario: { name: string; seed: number; durationS: number; warmupS: number; rps: number; readRatio: number; clientTimeoutMs: number };
@@ -1068,20 +1071,20 @@ export interface SimResult {
   };
   bottleneck: {
     node: string;
-    label: string;
+    label: T;
     instance?: number;
     /** Average utilisation over the measured time of the named instance: the one that rejected the most requests, else the busiest. */
     utilization: number;
     peakUtilization: number;
     peakAtS: number;
     avgQueue: number;
-    why: string;
+    why: T;
   } | null;
   /** Per API, when the design names its APIs: requests sent in the measured time and how they ended. */
   apis?: Record<string, { op: 'read' | 'write'; offered: number; ok: number; fail: number; errorRate: number; latencyMs: LatencySummary }>;
-  nodes: Record<string, NodeResult>;
+  nodes: Record<string, NodeResult<T>>;
   edges: Record<string, { from: string; to: string; calls: number; rps: number; ok: number; fail: number; retries: number; late: number; denied?: number; throttled?: number; bulkhead?: number; fallbacks?: number; hedges?: number; hedgeWins?: number; attempts?: number; copies?: number; crossRegion?: number; connects?: number }>;
-  timeline: TimelineEvent[];
+  timeline: TimelineEvent<T>[];
   /** Simulated at 1/scale of the traffic and capacity; the counts here are multiplied back (absent: full size). */
   scale?: number;
 }
@@ -1221,7 +1224,7 @@ export class Simulation {
   private windowsRead = 0;
   private traces: Trace[] = [];
   private tracesRead = 0;
-  private timeline: TimelineEvent[] = [];
+  private timeline: TimelineEvent<EngineText>[] = [];
   /** One-way latency between two regions, ms. */
   private interRegionMs: number;
   /** Network partitions in progress: region pair → how many (they can overlap). */
@@ -1367,8 +1370,8 @@ export class Simulation {
         n.prim.push(0);
         for (let r = 0; r < per; r++) {
           const inst = new Instance(n, n.insts.length, n.num('connections'), n.num('queueLimit'));
-          const role = r === 0 ? t('Primary') : t('Replica {r}', { r });
-          inst.role = shards > 1 ? t('Shard {s} {role}', { s, role }) : role;
+          const role = r === 0 ? msg('Primary') : msg('Replica {r}', { r });
+          inst.role = shards > 1 ? msg('Shard {s} {role}', { s, role }) : role;
           // the first localReplicas replicas stay with the primary; the others are in replicaRegion
           inst.region = r <= n.num('localReplicas') ? n.region : (n.replicaRegion ?? n.region);
           // every instance of a replicated shard can become a replica (after a failover)
@@ -1505,16 +1508,16 @@ export class Simulation {
   private scheduleEvents(): void {
     for (const ev of this.sc.events) {
       if (ev.type === 'spike' || ev.type === 'ramp') {
-        const text = ev.type === 'spike' ? t('Traffic {m}×', { m: ev.multiplier }) : t('Traffic starts to ramp up to {m}×', { m: ev.toMultiplier });
+        const text = ev.type === 'spike' ? msg('Traffic {m}×', { m: ev.multiplier }) : msg('Traffic starts to ramp up to {m}×', { m: ev.toMultiplier });
         this.at(ev.atS * 1000, () => this.log({ type: ev.type, text }));
-        if (ev.type === 'spike' && ev.forS !== undefined) this.at((ev.atS + ev.forS) * 1000, () => this.log({ type: 'spike_end', text: t('Spike ends') }));
+        if (ev.type === 'spike' && ev.forS !== undefined) this.at((ev.atS + ev.forS) * 1000, () => this.log({ type: 'spike_end', text: msg('Spike ends') }));
         continue;
       }
       if (ev.type === 'wave') {
         this.at(ev.atS * 1000, () =>
-          this.log({ type: 'wave', text: t('Traffic starts to cycle: one cycle per {p} s, between {lo}× and {hi}×', { p: ev.periodS, lo: round(1 - ev.amplitude, 2), hi: round(1 + ev.amplitude, 2) }) }),
+          this.log({ type: 'wave', text: msg('Traffic starts to cycle: one cycle per {p} s, between {lo}× and {hi}×', { p: ev.periodS, lo: round(1 - ev.amplitude, 2), hi: round(1 + ev.amplitude, 2) }) }),
         );
-        if (ev.forS !== undefined) this.at((ev.atS + ev.forS) * 1000, () => this.log({ type: 'wave_end', text: t('Traffic cycle ends') }));
+        if (ev.forS !== undefined) this.at((ev.atS + ev.forS) * 1000, () => this.log({ type: 'wave_end', text: msg('Traffic cycle ends') }));
         continue;
       }
       if (ev.type === 'cron') {
@@ -1522,8 +1525,8 @@ export class Simulation {
         const peak = round(cronPeak(ev), 2);
         for (let k = 0; cronStart(ev, k) < Math.min(w1, this.durationMs); k++) {
           const text = ev.jitterS
-            ? t('Scheduled job fires: requests spread over {s} s, traffic up to {m}×', { s: round(ev.burstS + ev.jitterS, 2), m: peak })
-            : t('Scheduled job fires: all users send at once, traffic {m}×', { m: peak });
+            ? msg('Scheduled job fires: requests spread over {s} s, traffic up to {m}×', { s: round(ev.burstS + ev.jitterS, 2), m: peak })
+            : msg('Scheduled job fires: all users send at once, traffic {m}×', { m: peak });
           this.at(cronStart(ev, k), () => this.log({ type: 'cron', text }));
         }
         continue;
@@ -1538,7 +1541,7 @@ export class Simulation {
             if (!n.insts.length || n.insts.every((i) => i.region === R)) this.setDown(n, undefined, down, true);
             else for (const i of n.insts) if (i.region === R) this.setDown(n, i.idx, down, true);
           }
-          this.log({ type: down ? 'region_down' : 'region_up', text: down ? t('Region {r} is down ({k} components)', { r: ev.region, k: inRegion.length }) : t('Region {r} is back', { r: ev.region }) });
+          this.log({ type: down ? 'region_down' : 'region_up', text: down ? msg('Region {r} is down ({k} components)', { r: ev.region, k: inRegion.length }) : msg('Region {r} is back', { r: ev.region }) });
         };
         this.at(ev.atS * 1000, () => set(true));
         if (ev.forS !== undefined) this.at((ev.atS + ev.forS) * 1000, () => set(false));
@@ -1569,23 +1572,23 @@ export class Simulation {
         this.at(start, () => {
           inst.slowEv = ev.multiplier;
           if (this.inMeasureEdit()) n.rrDirty = true;
-          this.log({ node: n.id, type: 'slow', text: t('{name} slowed down {m}×', { name: `${n.label} ${inst.role || `#${inst.idx}`}`, m: ev.multiplier }) });
+          this.log({ node: n.id, type: 'slow', text: msg('{name} slowed down {m}×', { name: instName(inst), m: ev.multiplier }) });
         });
-        if (end !== null) this.at(end, () => { inst.slowEv = 1; if (this.inMeasureEdit()) n.rrDirty = true; this.log({ node: n.id, type: 'slow_end', text: t('{name} is back to normal speed', { name: `${n.label} ${inst.role || `#${inst.idx}`}` }) }); });
+        if (end !== null) this.at(end, () => { inst.slowEv = 1; if (this.inMeasureEdit()) n.rrDirty = true; this.log({ node: n.id, type: 'slow_end', text: msg('{name} is back to normal speed', { name: instName(inst) }) }); });
       } else if (ev.type === 'slow') {
         this.at(start, () => {
           n.slow = ev.multiplier;
           if (this.inMeasureEdit()) n.rrDirty = true;
-          this.log({ node: n.id, type: 'slow', text: t('{name} slowed down {m}×', { name: n.label, m: ev.multiplier }) });
+          this.log({ node: n.id, type: 'slow', text: msg('{name} slowed down {m}×', { name: n.label, m: ev.multiplier }) });
         });
-        if (end !== null) this.at(end, () => { n.slow = 1; if (this.inMeasureEdit()) n.rrDirty = true; this.log({ node: n.id, type: 'slow_end', text: t('{name} is back to normal speed', { name: n.label }) }); });
+        if (end !== null) this.at(end, () => { n.slow = 1; if (this.inMeasureEdit()) n.rrDirty = true; this.log({ node: n.id, type: 'slow_end', text: msg('{name} is back to normal speed', { name: n.label }) }); });
       } else if (ev.type === 'reshard') {
         if (n.kind !== 'sharded_db') continue;
         const copyS = ev.forS ?? 60;
         const load = 1 + (ev.copyLoad ?? 0.5);
         this.at(start, () => {
           for (const i of n.insts) i.copySlow = load;
-          this.log({ node: n.id, type: 'reshard', text: t('{name} starts resharding: {a} → {b} shards, copying data for {s} s (each shard {m} times slower)', { name: n.label, a: n.shardsNow, b: ev.toShards, s: copyS, m: load }) });
+          this.log({ node: n.id, type: 'reshard', text: msg('{name} starts resharding: {a} → {b} shards, copying data for {s} s (each shard {m} times slower)', { name: n.label, a: n.shardsNow, b: ev.toShards, s: copyS, m: load }) });
         });
         this.at(start + copyS * 1000, () => {
           for (const i of n.insts) i.copySlow = 1;
@@ -1599,28 +1602,28 @@ export class Simulation {
               if (p?.down) this.scheduleFailover(n, p);
             }
           }
-          this.log({ node: n.id, type: 'reshard_done', text: t('{name} switched to {b} shards', { name: n.label, b: ev.toShards }) });
+          this.log({ node: n.id, type: 'reshard_done', text: msg('{name} switched to {b} shards', { name: n.label, b: ev.toShards }) });
         });
       } else if (ev.type === 'pause') {
         n.pauses.push({ t0: start, t1: end ?? Infinity, every: ev.everyS * 1000, ms: ev.pauseMs });
         this.at(start, () =>
-          this.log({ node: n.id, type: 'pause', text: t('{name} starts periodic GC pauses: {ms} ms every {e} s', { name: n.label, e: ev.everyS, ms: ev.pauseMs }) }),
+          this.log({ node: n.id, type: 'pause', text: msg('{name} starts periodic GC pauses: {ms} ms every {e} s', { name: n.label, e: ev.everyS, ms: ev.pauseMs }) }),
         );
-        if (end !== null) this.at(end, () => this.log({ node: n.id, type: 'pause_end', text: t('{name} stops GC pauses', { name: n.label }) }));
+        if (end !== null) this.at(end, () => this.log({ node: n.id, type: 'pause_end', text: msg('{name} stops GC pauses', { name: n.label }) }));
       } else if (ev.type === 'errors' && ev.instance !== undefined) {
         const inst = n.insts[ev.instance];
         if (!inst) continue;
         this.at(start, () => {
           inst.errOverride = ev.rate;
-          this.log({ node: n.id, type: 'errors', text: t('{name} error rate at {p}%', { name: `${n.label} ${inst.role || `#${inst.idx}`}`, p: Math.round(ev.rate * 100) }) });
+          this.log({ node: n.id, type: 'errors', text: msg('{name} error rate at {p}%', { name: instName(inst), p: Math.round(ev.rate * 100) }) });
         });
-        if (end !== null) this.at(end, () => { inst.errOverride = null; this.log({ node: n.id, type: 'errors_end', text: t('{name} error rate recovers', { name: `${n.label} ${inst.role || `#${inst.idx}`}` }) }); });
+        if (end !== null) this.at(end, () => { inst.errOverride = null; this.log({ node: n.id, type: 'errors_end', text: msg('{name} error rate recovers', { name: instName(inst) }) }); });
       } else if (ev.type === 'errors') {
         this.at(start, () => {
           n.errOverride = ev.rate;
-          this.log({ node: n.id, type: 'errors', text: t('{name} error rate at {p}%', { name: n.label, p: Math.round(ev.rate * 100) }) });
+          this.log({ node: n.id, type: 'errors', text: msg('{name} error rate at {p}%', { name: n.label, p: Math.round(ev.rate * 100) }) });
         });
-        if (end !== null) this.at(end, () => { n.errOverride = null; this.log({ node: n.id, type: 'errors_end', text: t('{name} error rate recovers', { name: n.label }) }); });
+        if (end !== null) this.at(end, () => { n.errOverride = null; this.log({ node: n.id, type: 'errors_end', text: msg('{name} error rate recovers', { name: n.label }) }); });
       }
     }
   }
@@ -1648,12 +1651,12 @@ export class Simulation {
     this.at(start, () => this.at(this.now, () => {
       // from the weights at the start (an earlier shift may have changed them)
       w0 = edges.map((e) => e.weight);
-      this.log({ node: from.id, type: 'shift', text: over > 0 ? t('Traffic shift: {from} → {to} moves to weight {w} over {s} s', { from: from.label, to: edges[0].to.label, s: round(over / 1000, 2), w: ev.weight }) : t('Traffic shift: {from} → {to} now has weight {w}', { from: from.label, to: edges[0].to.label, w: ev.weight }) });
+      this.log({ node: from.id, type: 'shift', text: over > 0 ? msg('Traffic shift: {from} → {to} moves to weight {w} over {s} s', { from: from.label, to: edges[0].to.label, s: round(over / 1000, 2), w: ev.weight }) : msg('Traffic shift: {from} → {to} now has weight {w}', { from: from.label, to: edges[0].to.label, w: ev.weight }) });
       if (over <= 0) return apply(1);
       for (let k = 1; k * SHIFT_STEP_MS < over; k++) this.at(start + k * SHIFT_STEP_MS, () => apply((k * SHIFT_STEP_MS) / over));
       this.at(start + over, () => {
         apply(1);
-        this.log({ node: from.id, type: 'shift_end', text: t('Traffic shift done: {from} → {to} has weight {w}', { from: from.label, to: edges[0].to.label, w: ev.weight }) });
+        this.log({ node: from.id, type: 'shift_end', text: msg('Traffic shift done: {from} → {to} has weight {w}', { from: from.label, to: edges[0].to.label, w: ev.weight }) });
       });
     }));
   }
@@ -1675,7 +1678,7 @@ export class Simulation {
     const prev = new Map<Instance, { slow: number; err: number }>();
     const crashed = new Set<Instance>();
     let stopped = false;
-    const where = ev.node !== undefined ? targets[0].label : t('every server ({k} components)', { k: targets.length });
+    const where = ev.node !== undefined ? targets[0].label : msg('every server ({k} components)', { k: targets.length });
     const update = (n: NodeRT, inst: Instance): void => {
       if (inst.rollout === roll) return;
       inst.touch(this.now);
@@ -1716,13 +1719,13 @@ export class Simulation {
       this.log({
         ...(ev.node !== undefined ? { node: ev.node } : {}),
         type: w === 1 ? 'rollout' : 'rollout_wave',
-        text: waves > 1 ? t('New version to {where}: wave {w}/{n}, {k} instances updated ({total} in all)', { where, w, n: waves, k, total: updated.length }) : t('New version to {where}: all {k} instances updated at once', { where, k }),
+        text: waves > 1 ? msg('New version to {where}: wave {w}/{n}, {k} instances updated ({total} in all)', { where, w, n: waves, k, total: updated.length }) : msg('New version to {where}: all {k} instances updated at once', { where, k }),
       });
       const done = (): void => {
         if (this.inMeasureEdit()) for (const n of targets) n.rrDirty = true;
         // the new version stays; the rollout is over, so a later one can update these instances again
         for (const inst of updated) if (inst.rollout === roll) inst.rollout = null;
-        this.log({ ...(ev.node !== undefined ? { node: ev.node } : {}), type: 'rollout_done', text: t('Deploy done: {k} instances of {where} run the new version', { where, k: updated.length }) });
+        this.log({ ...(ev.node !== undefined ? { node: ev.node } : {}), type: 'rollout_done', text: msg('Deploy done: {k} instances of {where} run the new version', { where, k: updated.length }) });
       };
       // the last wave without a check has nothing to wait for
       if (w === waves && ev.haltAt === undefined) return done();
@@ -1738,7 +1741,7 @@ export class Simulation {
             this.log({
               ...(ev.node !== undefined ? { node: ev.node } : {}),
               type: 'rollback',
-              text: t('The new version failed {p}%, above {h}%: rolled back {k} instances automatically and stopped the deploy (wave {w}/{n})', { p: Math.round(share * 100), h: Math.round(ev.haltAt * 100), k: updated.length, w, n: waves }),
+              text: msg('The new version failed {p}%, above {h}%: rolled back {k} instances automatically and stopped the deploy (wave {w}/{n})', { p: Math.round(share * 100), h: Math.round(ev.haltAt * 100), k: updated.length, w, n: waves }),
             });
             return;
           }
@@ -1777,7 +1780,7 @@ export class Simulation {
     const pair = a < b ? `${a}|${b}` : `${b}|${a}`;
     this.at(ev.atS * 1000, () => {
       this.cuts.set(pair, (this.cuts.get(pair) ?? 0) + 1);
-      this.log({ type: 'partition', text: t('Network partition: the network between regions {a} and {b} is cut', { a, b }) });
+      this.log({ type: 'partition', text: msg('Network partition: the network between regions {a} and {b} is cut', { a, b }) });
       for (const n of this.nodes) {
         if ((n.kind !== 'database' && n.kind !== 'sharded_db') || n.str('failover') !== 'auto' || n.num('replicaApplyRatio') <= 0) continue;
         const per = 1 + n.num('replicas');
@@ -1790,7 +1793,7 @@ export class Simulation {
           const stale = () => primary.down || !this.isPrimary(n, primary) || !!n.zombie[s] || !n.insts.slice(s * per, s * per + per).some((i) => this.cut(primary.region, i.region));
           const decide = (): void => {
             if (stale()) return;
-            this.control(n, t('failover'), splitOver);
+            this.control(n, msg('failover'), splitOver);
             // blind (the control call failed): look again after another failoverS
             if (n.out.some((e) => e.on === 'control')) this.at(this.now + n.num('failoverS') * 1000, decide);
           };
@@ -1814,7 +1817,7 @@ export class Simulation {
     this.at((ev.atS + ev.forS) * 1000, () => {
       this.cuts.set(pair, (this.cuts.get(pair) ?? 1) - 1);
       if (!this.cuts.get(pair)) this.cuts.delete(pair);
-      this.log({ type: 'partition_end', text: t('Network partition over: regions {a} and {b} are connected again', { a, b }) });
+      this.log({ type: 'partition_end', text: msg('Network partition over: regions {a} and {b} are connected again', { a, b }) });
       for (const n of this.nodes) {
         n.zombie.forEach((z, s) => {
           if (!z) return;
@@ -1826,8 +1829,8 @@ export class Simulation {
             type: 'divergence',
             count: z.writes,
             text: z.writes
-              ? t('{name}: the old primary took {k} writes during the partition that the new primary does not have; the data diverged', { name: n.label, k: z.writes })
-              : t('{name}: the old primary took no writes during the partition; no divergence', { name: n.label }),
+              ? msg('{name}: the old primary took {k} writes during the partition that the new primary does not have; the data diverged', { name: n.label, k: z.writes * this.scalePlan.k })
+              : msg('{name}: the old primary took no writes during the partition; no divergence', { name: n.label }),
           });
         });
       }
@@ -1890,8 +1893,8 @@ export class Simulation {
     // a function that is back starts environments for the messages that waited (pull() needs one)
     if (instance === undefined && !down && changed && !n.down && n.kind === 'function') for (const f of n.fnQueues) this.dispatch(f.qs);
     if (quiet || !changed) return;
-    const who = instance === undefined ? n.label : `${n.label} ${n.insts[instance]?.role || `#${instance}`}`;
-    this.log({ node: n.id, type: down ? 'down' : 'up', text: down ? t('{name} goes down', { name: who }) : t('{name} is back up', { name: who }) });
+    const who = instance === undefined ? n.label : phrase([n.label, n.insts[instance]?.role || `#${instance}`], ' ');
+    this.log({ node: n.id, type: down ? 'down' : 'up', text: down ? msg('{name} goes down', { name: who }) : msg('{name} is back up', { name: who }) });
   }
 
   // -------------------------------------------------------------------------------------------
@@ -1931,7 +1934,7 @@ export class Simulation {
       const active = n.insts.filter((x) => x.state === 'on').length;
       n.peakActive = Math.max(n.peakActive, active);
       const vars = { name: n.label, k: ok.length, total: active, s: warmS };
-      this.log({ node: n.id, type: 'scale_ready', text: warm ? t('{name}: {k} new instances online, {total} total, new instances warm up for {s} s', vars) : t('{name}: {k} new instances online, {total} total', vars) });
+      this.log({ node: n.id, type: 'scale_ready', text: warm ? msg('{name}: {k} new instances online, {total} total, new instances warm up for {s} s', vars) : msg('{name}: {k} new instances online, {total} total', vars) });
     };
     if (!boots.length) return ready(live);
     const ok: Instance[] = [];
@@ -1945,7 +1948,7 @@ export class Simulation {
       n.bootFails += retry.length;
       // bootS 0 would retry at the same instant, again and again: wait at least a second
       const bootS = Math.max(1, n.num('bootS'));
-      this.log({ node: n.id, type: 'boot_fail', text: t('{name}: {k} instances failed to boot (a component called at boot did not answer); booting again in {s} s', { name: n.label, k: retry.length, s: bootS }) });
+      this.log({ node: n.id, type: 'boot_fail', text: msg('{name}: {k} instances failed to boot (a component called at boot did not answer); booting again in {s} s', { name: n.label, k: retry.length, s: bootS }) });
       this.at(this.now + bootS * 1000, () => this.bootUp(n, retry));
     };
     for (const i of live) {
@@ -1968,7 +1971,7 @@ export class Simulation {
    * The node's controller (autoscaler, failover, DNS health checks) first asks its control edges
    * (its metrics or coordination service). When one fails it is blind: it does not act this time.
    */
-  private control(n: NodeRT, what: string, act: () => void): void {
+  private control(n: NodeRT, what: EngineText, act: () => void): void {
     const ctl = n.out.filter((e) => e.on === 'control');
     if (!ctl.length) return act();
     let left = ctl.length;
@@ -1982,7 +1985,7 @@ export class Simulation {
         if (ok) {
           if (n.blind) {
             n.blind = false;
-            this.log({ node: n.id, type: 'control_back', text: t('{name} can see its metrics again ({what})', { name: n.label, what }) });
+            this.log({ node: n.id, type: 'control_back', text: msg('{name} can see its metrics again ({what})', { name: n.label, what }) });
           }
           act();
           return;
@@ -1990,14 +1993,14 @@ export class Simulation {
         n.blindChecks++;
         if (!n.blind) {
           n.blind = true;
-          this.log({ node: n.id, type: 'control_lost', text: t('{name} cannot see its metrics (a call for {what} failed): it does not act', { name: n.label, what }) });
+          this.log({ node: n.id, type: 'control_lost', text: msg('{name} cannot see its metrics (a call for {what} failed): it does not act', { name: n.label, what }) });
         }
       }, undefined, undefined, true);
     }
   }
 
   private scale(n: NodeRT): void {
-    this.control(n, t('Autoscaling'), () => this.scaleNow(n));
+    this.control(n, msg('Autoscaling'), () => this.scaleNow(n));
   }
 
   private scaleNow(n: NodeRT): void {
@@ -2049,7 +2052,7 @@ export class Simulation {
       if (!launched.length) return;
       n.launches += launched.length;
       const bootS = n.num('bootS');
-      this.log({ node: n.id, type: 'scale_out', text: t('{name} busy {p}%, adding {k} instances (online in {s} s)', { name: n.label, p: pct, k: launched.length, s: bootS }) });
+      this.log({ node: n.id, type: 'scale_out', text: msg('{name} busy {p}%, adding {k} instances (online in {s} s)', { name: n.label, p: pct, k: launched.length, s: bootS }) });
       this.at(this.now + bootS * 1000, () => this.bootUp(n, launched));
     } else if (keep < ready && booting === 0) {
       // retire down to the most the window wanted, newest instances first
@@ -2061,7 +2064,7 @@ export class Simulation {
         v.state = 'retiring';
       }
       n.retires += victims.length;
-      this.log({ node: n.id, type: 'scale_in', text: t('{name} {p}% busy, removing {n} (leaving {k})', { name: n.label, p: pct, n: victims.length, k: ready - victims.length }) });
+      this.log({ node: n.id, type: 'scale_in', text: msg('{name} {p}% busy, removing {n} (leaving {k})', { name: n.label, p: pct, n: victims.length, k: ready - victims.length }) });
       for (const v of victims) this.maybeRetired(v);
     }
   }
@@ -2074,7 +2077,7 @@ export class Simulation {
     inst.warmUntil = 0;
   }
 
-  private log(e: Omit<TimelineEvent, 't'>): void {
+  private log(e: Omit<TimelineEvent<EngineText>, 't'>): void {
     this.timeline.push({ t: this.now / 1000, ...e });
   }
 
@@ -2698,7 +2701,7 @@ export class Simulation {
     const crash = primary.crashes;
     const decide = (): void => {
       if (!live() || !primary.down || primary.crashes !== crash || !this.isPrimary(n, primary)) return;
-      this.control(n, t('failover'), promoteBest);
+      this.control(n, msg('failover'), promoteBest);
       // blind (the control call failed): look again after another failoverS
       if (n.out.some((e) => e.on === 'control')) this.at(this.now + n.num('failoverS') * 1000, decide);
     };
@@ -2714,7 +2717,7 @@ export class Simulation {
         if (!best || i.commits!.size + i.missed < best.commits!.size + best.missed) best = i;
       }
       if (!best) {
-        this.log({ node: n.id, type: 'failover_none', text: t('{name}: the primary is down and no replica is up, so no failover', { name: n.label }) });
+        this.log({ node: n.id, type: 'failover_none', text: msg('{name}: the primary is down and no replica is up, so no failover', { name: n.label }) });
         return;
       }
       this.promote(n, shard, best, primary, false);
@@ -2758,10 +2761,10 @@ export class Simulation {
       node: n.id,
       type: 'failover',
       text: split
-        ? t('{name} failover: the replicas\' side cannot reach the primary; "{rep}" becomes the primary ({k} writes lost); the old primary still runs', { name: n.label, rep: was, k: lost })
+        ? msg('{name} failover: the replicas\' side cannot reach the primary; "{rep}" becomes the primary ({k} writes lost); the old primary still runs', { name: n.label, rep: was, k: lost * this.scalePlan.k })
         : lost
-          ? t('{name} failover: "{rep}" is the primary now; {k} writes it had not received yet are lost', { name: n.label, rep: was, k: lost })
-          : t('{name} failover: "{rep}" is the primary now, no writes lost', { name: n.label, rep: was }),
+          ? msg('{name} failover: "{rep}" is the primary now; {k} writes it had not received yet are lost', { name: n.label, rep: was, k: lost * this.scalePlan.k })
+          : msg('{name} failover: "{rep}" is the primary now, no writes lost', { name: n.label, rep: was }),
     });
   }
 
@@ -2783,7 +2786,7 @@ export class Simulation {
     for (const e of n.out) if (!e.side) n.dns.set(e, { up: true, since: -Infinity, flip: null });
     const detect = n.num('detectS') * 1000;
     const check = () => {
-      this.control(n, t('DNS health checks'), checkNow);
+      this.control(n, msg('DNS health checks'), checkNow);
       if (this.now + 1000 < this.durationMs) this.at(this.now + 1000, check);
     };
     const checkNow = () => {
@@ -2800,7 +2803,7 @@ export class Simulation {
         this.log({
           node: n.id,
           type: s.up ? 'dns_in' : 'dns_out',
-          text: s.up ? t('{dns} put {name} back in its answer', { dns: n.label, name: e.to.label }) : t('{dns} removed {name} from its answer (clients cache it for {ttl} s)', { dns: n.label, name: e.to.label, ttl: n.num('ttlS') }),
+          text: s.up ? msg('{dns} put {name} back in its answer', { dns: n.label, name: e.to.label }) : msg('{dns} removed {name} from its answer (clients cache it for {ttl} s)', { dns: n.label, name: e.to.label, ttl: n.num('ttlS') }),
         });
       }
     };
@@ -3256,14 +3259,14 @@ export class Simulation {
     const s = this.hcState(n, inst);
     const thr = n.num('hcThreshold');
     // the instance by its role (primary, replica 1) or its number, as a fault names it
-    const name = { name: n.label, target: `${inst.node.label} ${inst.role || `#${inst.idx}`}` };
+    const name = { name: n.label, target: instName(inst) };
     if (ok) {
       s.fails = 0;
       s.passes++;
       if (!s.up && s.passes >= thr) {
         s.up = true;
         if (this.inMeasureEdit()) n.rrDirty = true;
-        this.log({ node: n.id, type: 'hc_in', text: t('{name} health check put {target} back', name) });
+        this.log({ node: n.id, type: 'hc_in', text: msg('{name} health check put {target} back', name) });
       }
     } else {
       s.passes = 0;
@@ -3272,7 +3275,7 @@ export class Simulation {
         s.up = false;
         if (this.inMeasureEdit()) n.rrDirty = true;
         n.w.hcOut++;
-        this.log({ node: n.id, type: 'hc_out', text: t('{name} health check took {target} out', name) });
+        this.log({ node: n.id, type: 'hc_out', text: msg('{name} health check took {target} out', name) });
       }
     }
   }
@@ -3308,7 +3311,7 @@ export class Simulation {
     s.ejectUntil = this.now + n.num('ejectS') * 1000;
     if (this.now < this.measureToMs && s.ejectUntil > this.measureFromMs) n.rrDirty = true;
     n.w.ejections++;
-    this.log({ node: n.id, type: 'eject', text: t('{name} ejected {target} for a while ({k} failures in a row)', { name: n.label, target: `${inst.node.label} ${inst.role || `#${inst.idx}`}`, k: n.num('outlierErrors') }) });
+    this.log({ node: n.id, type: 'eject', text: msg('{name} ejected {target} for a while ({k} failures in a row)', { name: n.label, target: instName(inst), k: n.num('outlierErrors') }) });
   }
 
   private balance(n: NodeRT, req: Req, op: Op, done: Done): void {
@@ -4272,7 +4275,7 @@ export class Simulation {
     const k = n.lateDiv;
     if (!k) return;
     n.lateDiv = 0;
-    this.log({ node: n.id, type: 'divergence', count: k, text: t('{name}: after the partition, the old primary finished {k} more writes started during it; the new primary does not have them, so the data diverged', { name: n.label, k }) });
+    this.log({ node: n.id, type: 'divergence', count: k, text: msg('{name}: after the partition, the old primary finished {k} more writes started during it; the new primary does not have them, so the data diverged', { name: n.label, k: k * this.scalePlan.k }) });
   }
 
   /** FIFO queue: this message is done (or gone): the next one of its group may be delivered. */
@@ -4478,7 +4481,7 @@ export class Simulation {
       cb.opens++;
     }
     const v = { name: n.label };
-    const text = state === 'open' ? t('{name} opens, downstream calls stop', v) : state === 'half_open' ? t('{name} starts the half-open probe', v) : t('{name} closes, back to normal', v);
+    const text = state === 'open' ? msg('{name} opens, downstream calls stop', v) : state === 'half_open' ? msg('{name} starts the half-open probe', v) : msg('{name} closes, back to normal', v);
     this.log({ node: n.id, type: `cb_${state}`, text });
   }
 
@@ -4648,6 +4651,11 @@ export class Simulation {
   }
 
   drainTimeline(from: number): TimelineEvent[] {
+    return sayTimeline(this.rawTimeline(from));
+  }
+
+  /** The timeline as message ids (a worker sends this; the page says it in its language). */
+  rawTimeline(from: number): TimelineEvent<EngineText>[] {
     return this.timeline.slice(from);
   }
 
@@ -4683,6 +4691,11 @@ export class Simulation {
   }
 
   result(): SimResult {
+    return sayResult(this.rawResult());
+  }
+
+  /** The result with its texts as message ids (a worker sends this; the page says it in its language). */
+  rawResult(): SimResult<EngineText> {
     const r = scaleResult(this.resultRaw(), this.scalePlan);
     if (this.scalePlan.k > 1) {
       r.scale = this.scalePlan.k;
@@ -4692,17 +4705,17 @@ export class Simulation {
     return r;
   }
 
-  private resultRaw(): SimResult {
+  private resultRaw(): SimResult<EngineText> {
     // Windows inside [measureFromMs, measureToMs) are summed; a truncated run measures what it reached.
     const measuredMs = Math.max(1, Math.min(this.now, this.measureToMs) - this.measureFromMs);
     const measuredS = measuredMs / 1000;
     const trafficMs = measuredMs;
-    const nodes: Record<string, NodeResult> = {};
+    const nodes: Record<string, NodeResult<EngineText>> = {};
     this.displacedUpstream = null;
-    let bottleneck: SimResult['bottleneck'] = null;
+    let bottleneck: SimResult<EngineText>['bottleneck'] = null;
     let worst = -1;
     let queueBottleneck = false;
-    const candidates = new Map<string, NonNullable<SimResult['bottleneck']>>();
+    const candidates = new Map<string, NonNullable<SimResult<EngineText>['bottleneck']>>();
     const peaks = new Map<string, { util: number; t: number; queue: number }>();
     for (const w of this.windows) {
       if (!this.inMeasure(w)) continue;
@@ -4719,7 +4732,7 @@ export class Simulation {
     }
     for (const n of this.nodes) {
       const t = n.tot;
-      const r: NodeResult = {
+      const r: NodeResult<EngineText> = {
         kind: n.kind,
         label: n.label,
         arrivals: t.arrivals,
@@ -4746,7 +4759,7 @@ export class Simulation {
         let rejIdx = 0;
         let rejU = 0;
         let capA = 0;
-        const instRows: NonNullable<NodeResult['instances']> = [];
+        const instRows: NonNullable<NodeResult<EngineText>['instances']> = [];
         const balanced = n.insts.length > 1 && n.inc.some((e) => e.from.kind === 'load_balancer' && e.from.str('policy') !== 'random');
         const rrK = this.roundRobinK(n);
         for (const i of n.insts) {
@@ -4830,7 +4843,7 @@ export class Simulation {
         r.peakAtS = peak.t;
         r.peakQueue = round(peak.queue, 2);
         // a node that dropped requests because its queue was full is a stronger signal than busy time alone
-        const cand: NonNullable<SimResult['bottleneck']> = {
+        const cand: NonNullable<SimResult<EngineText>['bottleneck']> = {
           node: n.id,
           label: n.label,
           // The instance to name: the one whose full queue turned requests away, when there is one.
@@ -4930,7 +4943,7 @@ export class Simulation {
       }
     }
     this.explain(bottleneck, nodes);
-    const edges: SimResult['edges'] = {};
+    const edges: SimResult<EngineText>['edges'] = {};
     for (const e of this.edges) {
       edges[e.id] = {
         from: e.from.id,
@@ -4994,7 +5007,8 @@ export class Simulation {
         : {}),
       nodes,
       edges,
-      timeline: this.timeline,
+      // copies: scaleResult() changes the counts of a scaled run in place
+      timeline: this.timeline.map((e) => ({ ...e })),
     };
   }
 
@@ -5046,13 +5060,16 @@ export class Simulation {
     return k > 1 ? k : 0;
   }
 
-  private theory(c: number, s: InstStats, measuredMs: number, drops: boolean, balanced = false, rrK = 0): TheoryRow | undefined {
+  private theory(c: number, s: InstStats, measuredMs: number, drops: boolean, balanced = false, rrK = 0): TheoryRow<EngineText> | undefined {
     if (!s.holds || !s.started) return undefined;
     const lam = s.started / measuredMs;
     const mean = s.holdSum / s.holds;
     const varH = Math.max(0, s.holdSq / s.holds - mean * mean);
     const cs2 = mean > 0 ? varH / (mean * mean) : 0;
     const useEkm1 = c === 1 && rrK > 1;
+    const notes: EngineText[] = [];
+    if (drops) notes.push(msg('Some requests were rejected because the queue was full; the theory value assumes an unlimited queue, for reference only.'));
+    if (balanced && !useEkm1) notes.push(msg('The theory value assumes requests arrive at random; the load balancer spreads them more evenly than random, so real queues are usually shorter than the theory.'));
     const th = useEkm1 ? ekm1(lam, mean, rrK) : mgc(lam, mean, c, cs2, 1);
     return {
       model: useEkm1 ? `E_${rrK}/M/1` : c === 1 ? 'M/G/1' : 'M/G/c',
@@ -5064,11 +5081,7 @@ export class Simulation {
       waitMs: th.stable ? round(th.waitMs, 3) : null,
       simWaitMs: round(s.waitSum / s.started, 3),
       simPWait: round(s.waited / s.started, 4),
-      note:
-        [
-          drops ? t('Some requests were rejected because the queue was full; the theory value assumes an unlimited queue, for reference only.') : '',
-          balanced && !useEkm1 ? t('The theory value assumes requests arrive at random; the load balancer spreads them more evenly than random, so real queues are usually shorter than the theory.') : '',
-        ].join('') || undefined,
+      note: notes.length ? phrase(notes, '') : undefined,
     };
   }
 
@@ -5077,7 +5090,7 @@ export class Simulation {
    * Without it a run where a rate limiter or breaker rejected half the traffic reads
    * "no component is near its limit", which hides the main thing that happened.
    */
-  private failureSource(b: NonNullable<SimResult['bottleneck']>, nodes: SimResult['nodes']): string {
+  private failureSource(b: NonNullable<SimResult<EngineText>['bottleneck']>, nodes: SimResult<EngineText>['nodes']): EngineText {
     const total = FAIL_REASONS.reduce((a, r) => a + this.gTot.fail[r], 0);
     if (total === 0 || total < this.gTot.offered * 0.01) return '';
     let top: { id: string; reason: FailReason; n: number } | null = null;
@@ -5104,18 +5117,18 @@ export class Simulation {
     const share = Math.round((top.n / Math.max(1, all)) * 100);
     const n = top.n.toLocaleString('en-US');
     // a timeout is counted at the caller that gave up, so name it as the one waiting
-    if (top.reason === 'timeout') return t('Most failures are {name} giving up after waiting too long ({n} timeouts, {share}% of failures): the downstream responds too slowly.', { name: nodes[top.id].label, n, share });
-    return t('Most failures come from {name}: {reason}, {n} ({share}% of failures). {why}.', { name: nodes[top.id].label, reason: t(FAIL_LABEL[top.reason]), n, share, why: t(why[top.reason]) });
+    if (top.reason === 'timeout') return msg('Most failures are {name} giving up after waiting too long ({n} timeouts, {share}% of failures): the downstream responds too slowly.', { name: nodes[top.id].label, n, share });
+    return msg('Most failures come from {name}: {reason}, {n} ({share}% of failures). {why}.', { name: nodes[top.id].label, reason: msg(FAIL_LABEL[top.reason]), n, share, why: msg(why[top.reason]) });
   }
 
   /** The bottleneck's text, from the numbers of the result (at full size when the run was scaled). */
-  private explain(b: SimResult['bottleneck'], nodes: SimResult['nodes']): void {
+  private explain(b: SimResult<EngineText>['bottleneck'], nodes: SimResult<EngineText>['nodes']): void {
     if (!b) return;
     const parts = [this.why(b, nodes[b.node], nodes), this.failureSource(b, nodes)].filter(Boolean);
-    b.why = parts.join(getLocaleInfo().wordSeparator);
+    b.why = phrase(parts);
   }
 
-  private why(b: NonNullable<SimResult['bottleneck']>, r: NodeResult, nodes?: SimResult['nodes']): string {
+  private why(b: NonNullable<SimResult<EngineText>['bottleneck']>, r: NodeResult<EngineText>, nodes?: SimResult<EngineText>['nodes']): EngineText {
     if (r.kind === 'queue') {
       // A FIFO queue whose workers are idle: a message that keeps failing holds its group, and the
       // messages behind it wait (head-of-line blocking). More workers do not help.
@@ -5123,11 +5136,11 @@ export class Simulation {
       if (r.holBlocked && (!worker || worker.peak < 0.7)) {
         // (no failed delivery: the groups are too few for the traffic)
         if (!this.byId.get(b.node)?.queue?.failedRx) {
-          return t('{name} keeps filling up ({k} messages left at the end): the workers are not busy. A group handles one message at a time and there are too few groups, so messages wait for the one before them in the same group.', { name: b.label, k: r.queueDepthEnd ?? 0 });
+          return msg('{name} keeps filling up ({k} messages left at the end): the workers are not busy. A group handles one message at a time and there are too few groups, so messages wait for the one before them in the same group.', { name: b.label, k: r.queueDepthEnd ?? 0 });
         }
-        return t('{name} keeps growing ({k} messages at the end): the workers are not busy. A message that keeps failing holds its group, and the messages behind it in the group wait (head-of-line blocking).', { name: b.label, k: r.queueDepthEnd ?? 0 });
+        return msg('{name} keeps growing ({k} messages at the end): the workers are not busy. A message that keeps failing holds its group, and the messages behind it in the group wait (head-of-line blocking).', { name: b.label, k: r.queueDepthEnd ?? 0 });
       }
-      return t('Messages pile up in {name} ({k} left at the end): workers process slower than writes.', { name: b.label, k: r.queueDepthEnd ?? 0 });
+      return msg('Messages pile up in {name} ({k} left at the end): workers process slower than writes.', { name: b.label, k: r.queueDepthEnd ?? 0 });
     }
     const pct = (x: number) => `${Math.round(x * 100)}%`;
     const count = r.instances?.length ?? 1;
@@ -5135,25 +5148,25 @@ export class Simulation {
     const pool = count > 1 && r.utilization !== undefined && (r.maxInstanceUtilization ?? b.utilization) <= r.utilization * 1.15;
     const role = b.instance !== undefined && r.instances ? r.instances.find((x) => x.idx === b.instance)?.role || `#${b.instance}` : '';
     // an autoscaled pool has a row for every instance it may start: the count would be its maximum
-    const who = pool ? (r.autoscale ? t('{name} (every running instance is busy)', { name: b.label }) : t('{name} ({k} instances all busy)', { name: b.label, k: count })) : role ? `${b.label} ${role}` : b.label;
+    const who = pool ? (r.autoscale ? msg('{name} (every running instance is busy)', { name: b.label }) : msg('{name} ({k} instances all busy)', { name: b.label, k: count })) : role ? phrase([b.label, role], ' ') : b.label;
     const util = pool ? (r.utilization ?? b.utilization) : b.utilization;
     const queued = Math.round(r.peakQueue ?? 0);
     const dropped = r.origin.queue_full;
-    const parts: string[] = [];
+    const parts: EngineText[] = [];
     if (b.peakUtilization >= 0.95) {
-      if (util >= 0.9) parts.push(t('{name} is saturated almost all the time (average busy {u}); requests queue here.', { name: who, u: pct(util) }));
-      else parts.push(t('{name} is saturated around second {s} (busy {peak} at that second, {q} queued); average busy over the window is {u}.', { name: who, s: Math.round(b.peakAtS), peak: pct(b.peakUtilization), q: queued.toLocaleString('en-US'), u: pct(util) }));
+      if (util >= 0.9) parts.push(msg('{name} is saturated almost all the time (average busy {u}); requests queue here.', { name: who, u: pct(util) }));
+      else parts.push(msg('{name} is saturated around second {s} (busy {peak} at that second, {q} queued); average busy over the window is {u}.', { name: who, s: Math.round(b.peakAtS), peak: pct(b.peakUtilization), q: queued.toLocaleString('en-US'), u: pct(util) }));
     } else if (b.peakUtilization >= 0.7) {
-      parts.push(t('{name} is the busiest component at {peak} and the closest to its limit; if traffic rises, requests queue here first.', { name: who, peak: pct(b.peakUtilization) }));
+      parts.push(msg('{name} is the busiest component at {peak} and the closest to its limit; if traffic rises, requests queue here first.', { name: who, peak: pct(b.peakUtilization) }));
     } else {
-      return t('No component is near its limit right now; the busiest is {name} ({peak} at its busiest).', { name: who, peak: pct(b.peakUtilization) });
+      return msg('No component is near its limit right now; the busiest is {name} ({peak} at its busiest).', { name: who, peak: pct(b.peakUtilization) });
     }
-    if (dropped) parts.push(t('{k} requests were rejected because the queue was full.', { k: dropped.toLocaleString('en-US') }));
+    if (dropped) parts.push(msg('{k} requests were rejected because the queue was full.', { k: dropped.toLocaleString('en-US') }));
     if (this.displacedUpstream?.to === b.node && nodes) {
       const up = nodes[this.displacedUpstream.from];
       if (up && up.origin.queue_full > 0) {
         parts.push(
-          t('{k} requests at upstream {up} were rejected because its queue was full while waiting on {name}.', {
+          msg('{k} requests at upstream {up} were rejected because its queue was full while waiting on {name}.', {
             up: up.label,
             k: up.origin.queue_full.toLocaleString('en-US'),
             name: b.label,
@@ -5164,22 +5177,21 @@ export class Simulation {
     // In the blocking model a slot is held while waiting for downstream calls. Say so when that dominates.
     const own = this.ownWorkMs(b.node);
     if (this.isWaitingOnDownstream(b.node, r)) {
-      parts.push(t('Each request holds a thread for {hold} ms on average, but its own work takes only about {own} ms; the rest of the time it waits for the downstream.', { hold: round(r.holdMs!, 1), own: round(own!, 1) }));
+      parts.push(msg('Each request holds a thread for {hold} ms on average, but its own work takes only about {own} ms; the rest of the time it waits for the downstream.', { hold: round(r.holdMs!, 1), own: round(own!, 1) }));
       const down = this.busiestDownstream(b.node);
-      if (down && down.peak >= 0.7) parts.push(t('The busiest downstream is {name} (peak {peak}).', { name: down.label, peak: pct(down.peak) }));
-      else parts.push(t('Downstream is not very busy, but it responds slowly (for example slow, timeout or retry).'));
+      if (down && down.peak >= 0.7) parts.push(msg('The busiest downstream is {name} (peak {peak}).', { name: down.label, peak: pct(down.peak) }));
+      else parts.push(msg('Downstream is not very busy, but it responds slowly (for example slow, timeout or retry).'));
     }
-    // Chinese sentences end in 。 and join without a space; English ones need one.
-    return parts.join(getLocaleInfo().wordSeparator);
+    return phrase(parts);
   }
 
   /** The busiest station reachable downstream of `id`, by peak window utilisation. */
-  private busiestDownstream(id: string): { label: string; peak: number } | null {
+  private busiestDownstream(id: string): { label: EngineText; peak: number } | null {
     const start = this.byId.get(id);
     if (!start) return null;
     const seen = new Set<NodeRT>([start]);
     const todo = [start];
-    let best: { label: string; peak: number } | null = null;
+    let best: { label: EngineText; peak: number } | null = null;
     while (todo.length) {
       const n = todo.pop()!;
       for (const e of n.out) {
@@ -5201,7 +5213,7 @@ export class Simulation {
   }
 
   /** True when a node's slot hold time is dominated by waiting on downstream calls (>3× own work and >2 ms above it). Used by why(). */
-  private isWaitingOnDownstream(id: string, r: NodeResult | undefined): boolean {
+  private isWaitingOnDownstream(id: string, r: NodeResult<EngineText> | undefined): boolean {
     const own = this.ownWorkMs(id);
     return own !== null && r?.holdMs !== undefined && r.holdMs > own * 3 && r.holdMs - own > 2;
   }
@@ -5238,8 +5250,8 @@ export class Simulation {
    */
   private resolveBlockingDownstream(
     id: string,
-    nodes: SimResult['nodes'],
-    candidates: Map<string, NonNullable<SimResult['bottleneck']>>,
+    nodes: SimResult<EngineText>['nodes'],
+    candidates: Map<string, NonNullable<SimResult<EngineText>['bottleneck']>>,
     seen: Set<string>,
     winIndices: number[],
   ): string | null {
@@ -5282,6 +5294,9 @@ export class Simulation {
     return null;
   }
 }
+
+/** An instance by its role (primary, replica 1) or its number, after its component's name. */
+const instName = (i: Instance): EngineText => phrase([i.node.label, i.role || `#${i.idx}`], ' ');
 
 function round(x: number, d: number): number {
   if (!Number.isFinite(x)) return x;
