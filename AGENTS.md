@@ -24,6 +24,7 @@
 - `src/import/terraform/`：Terraform plan JSON 轉成設計檔（`plan.ts` 解析、`graph.ts` 資源圖、`rules.ts` 對應規則、`fill.ts` 補值（`instances.ts` 機型表、`answers.ts` 答案檔）、`checks.ts` 靜態檢查、`index.ts` 組裝）。報告文字在 `src/i18n/importReport.ts`。匯入的設計檔在 node 和 edge 帶選填的 `source`；手寫的設計檔不會有。只回傳訊息 id；文字在 `src/i18n/importMessages.ts`。fixture 在 `tests/import/fixtures/`。
 - `examples/designs/`、`examples/scenarios/`：範例（JSON）。新增範例就是新增檔案。
 - `docs/model.md`：模擬模型的說明（中文）。
+- `docs/performance.md`: what keeps a run fast (event lanes, cancelled timeouts, load balancer target lists, the copy that runs ahead for "Skip to end"). Read it before you change a hot path in `src/engine/sim.ts`.
 - `docs/design-system.md`：介面的外觀和動態規則（token、玻璃、彈性動畫、畫布卡片、頂端列）。
 
 ## 指令
@@ -66,7 +67,7 @@ node scripts/check-agents-md.ts
    - `checkDesign()` 裡有依種類的檢查；需要就加。
 3. `src/engine/sim.ts`：
    - `handle()` 的 `switch (n.kind)`：請求到達時走哪條路（轉送、平衡、排隊）。
-   - `runJob()` 的 `switch (n.kind)`：一個工作在實例上怎麼做完。
+   - `runJob()` 的 `switch (n.kind)`：一個工作在實例上要做多久；`onWorkDone` 的 `switch (n.kind)`：做完以後的下一步。
    - `buildPlan()`：`routing: 'plan'` 的元件怎麼決定要呼叫哪些下游。
 4. `src/engine/scale.ts`：`ROLLOUT_KINDS`（能部署新版本）；`nodeMaxK()` 決定這種元件最多能縮幾倍。
 5. `src/learn/cost.ts`：`MACHINE`（按台計價）或 `MANAGED`（託管，按請求計價），擇一。
@@ -82,8 +83,8 @@ node scripts/check-agents-md.ts
 
 都在 `src/engine/sim.ts`。用名稱搜尋，不要用行號（行號會變）。
 
-- **請求怎麼流**：`send()` 產生請求 → `callEdge()` 走一條線（逾時、重試、backoff、預算、扇出）→ `handle()` 依元件種類分派 → `balance()` 選實例 → `submit()` 排隊 → `runJob()` 做完 → `finish()` 記結果。
-- **重試、逾時、重試預算、hedging**：`callEdge()`；扇出和 quorum：`scatter()`、`fanoutTargets()`。
+- **請求怎麼流**：`send()` 產生請求 → `callEdge()` 走一條線（逾時、重試、backoff、預算、扇出）→ `handle()` 依元件種類分派 → `balance()` 選實例 → `submit()` 排隊 → `runJob()` 開始做 → `onWorkDone` 做完 → `finishJob()` 記結果。
+- **重試、逾時、重試預算、hedging**：`callEdge()`、`tryCall()`、`settleAttempt()`；扇出和 quorum：`scatter()`、`fanoutTargets()`。
 - **熔斷器**：`breaker()`。
 - **限流和 client 端 throttling**：`limit()`、`thrBucket()`。
 - **快取**（cache-aside、讀穿、lease、coalescing、TTL）：`cacheOp()`、`cachePut()`；跨區複製：`cacheReplicate()`。

@@ -1,6 +1,7 @@
 // Each component does what its card says.
 import { describe, expect, it } from 'vitest';
 import { Simulation, simulate } from '../src/engine/index.ts';
+import type { EventQueue } from '../src/engine/heap.ts';
 import { checkScenario } from '../src/schema/design.ts';
 import { design, scenario, within } from './helpers.ts';
 
@@ -429,12 +430,11 @@ describe('review fixes', () => {
     sim.runUntil(Infinity);
     const x = sim as unknown as { pending: number; unfinished(): number };
     // the run stops at the end time; let every scheduled event finish, then nothing may be left
-    const q = (sim as unknown as { q: { peekTime(): number; pop(): { t: number; f(): void } } }).q;
+    const q = (sim as unknown as { q: EventQueue }).q;
     const s = sim as unknown as { now: number };
     while (q.peekTime() < Infinity) {
-      const e = q.pop();
-      s.now = e.t;
-      e.f();
+      s.now = q.next();
+      q.action?.(q.arg);
     }
     expect(x.pending).toBe(0);
     expect(x.unfinished()).toBe(0);

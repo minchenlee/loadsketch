@@ -3474,7 +3474,8 @@ test.describe('find limit (M18)', () => {
     await expect(panel.getByTestId('find-limit-result')).toBeVisible({ timeout: 150_000 });
     const result = await panel.getByTestId('find-limit-result').innerText();
     const holds = result.match(/撐到 (\d+)\/秒/)![1];
-    await expect(page.getByTestId('limit-canvas-done')).toContainText(`撐到約 ${holds}/秒，最先倒的是 API`);
+    // the search can end before the canvas has shown every step for 0.4 s
+    await expect(page.getByTestId('limit-canvas-done')).toContainText(`撐到約 ${holds}/秒，最先倒的是 API`, { timeout: 30_000 });
     await expect(api.getByTestId('limit-first-down')).toHaveText(`撐到約 ${holds}/秒就先倒`);
     await expect(page.locator('[data-node="users"] [data-testid="limit-first-down"]')).toHaveCount(0);
     // the colours of the step it holds up to, in the card's colour
@@ -3682,13 +3683,15 @@ test.describe('find limit (M18)', () => {
     await expect(done).toContainText('1/秒停下');
   });
 
-  test('find limit: cancel ends the worker and gives no number; the button is off while a run plays', async ({ page }) => {
+  test('find limit: cancel ends the workers and gives no number; the button is off while a run plays', async ({ page }) => {
     await page.goto('/app/?example=three-tier&scenario=spike');
     await expect(page.locator('[data-node]')).toHaveCount(5);
     await page.getByTestId('find-limit-open').click();
     const dlg = page.getByTestId('find-limit');
     await expect(dlg.getByTestId('find-limit-running')).toBeVisible();
-    await expect.poll(() => alive(page)).toBe(1);
+    // one worker for each step that runs at the same time (src/app/limitSearch.ts)
+    await expect.poll(() => alive(page)).toBeGreaterThanOrEqual(1);
+    expect(await alive(page)).toBeLessThanOrEqual(6);
     // cancel after a step came back: the steps so far stay, no number, nothing more comes in
     await expect(dlg.getByTestId('find-limit-steps').locator('li').first()).toBeVisible({ timeout: 60_000 });
     await dlg.getByTestId('find-limit-cancel').click();
@@ -3701,9 +3704,9 @@ test.describe('find limit (M18)', () => {
     await expect(dlg.getByTestId('find-limit-cancelled')).toBeVisible();
     await dlg.getByTestId('find-limit-close').click();
     await expect(dlg).toHaveCount(0);
-    // closing while it runs ends the worker too
+    // closing while it runs ends the workers too
     await page.getByTestId('find-limit-open').click();
-    await expect.poll(() => alive(page)).toBe(1);
+    await expect.poll(() => alive(page)).toBeGreaterThanOrEqual(1);
     await page.keyboard.press('Escape');
     await expect(dlg).toHaveCount(0);
     await expect.poll(() => alive(page)).toBe(0);

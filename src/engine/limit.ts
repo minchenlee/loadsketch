@@ -257,6 +257,55 @@ export function searchLimit(evaluate: (rps: number) => LimitStep, maxRps = MAX_R
   return result();
 }
 
+/** Thrown out of searchLimit() by replaySearch() at the first step that has not run yet. */
+class Missing {
+  rps: number;
+  constructor(rps: number) {
+    this.rps = rps;
+  }
+}
+
+/**
+ * The search as far as the steps in `known` take it: the steps in the order the search takes them,
+ * then the result, or the rate it needs next.
+ */
+export function replaySearch(known: ReadonlyMap<number, LimitStep>, maxRps = MAX_RPS): { taken: LimitStep[]; result?: LimitResult; needs?: number } {
+  const taken: LimitStep[] = [];
+  try {
+    const result = searchLimit((rps) => {
+      const s = known.get(rps);
+      if (!s) throw new Missing(rps);
+      taken.push(s);
+      return s;
+    }, maxRps);
+    return { taken, result };
+  } catch (e) {
+    if (e instanceof Missing) return { taken, needs: e.rps };
+    throw e;
+  }
+}
+
+/**
+ * The rates the search may ask for from here, the ones it needs soonest first: the next one is certain,
+ * then the ones that follow if it holds and if it does not, and so on. To run steps side by side.
+ */
+export function ratesAhead(known: ReadonlyMap<number, LimitStep>, maxRps = MAX_RPS): number[] {
+  const out = new Set<number>();
+  let level: ReadonlyMap<number, LimitStep>[] = [known];
+  while (level.length) {
+    const next: typeof level = [];
+    for (const k of level) {
+      const { needs } = replaySearch(k, maxRps);
+      // reached on another way already: one way on is enough, the list is made again after each step
+      if (needs === undefined || out.has(needs)) continue;
+      out.add(needs);
+      for (const verdict of ['pass', 'fail'] as const) next.push(new Map(k).set(needs, { rps: needs, verdict, failed: [] }));
+    }
+    level = next;
+  }
+  return [...out];
+}
+
 export const stepOf = (rps: number, s: SimulateResult): LimitStep => ({
   rps,
   verdict: s.verdict,
