@@ -292,9 +292,10 @@ export function candidates(design: Design, scenario: Scenario, result: SimResult
       case 'load_balancer': {
         // it does no work itself: as hot as the instances behind it
         const near = Math.max(h, ...outs(n.id).map(edgeHeat));
-        const behind = outs(n.id).some((e) => Number(params.get(e.to)?.instances ?? 0) > 1);
+        // the engine balances over the instances of every service behind it, as one pool
+        const behind = outs(n.id).reduce((sum, e) => sum + Number(params.get(e.to)?.instances ?? 0), 0);
         const lb = (lever: keyof typeof LEVERS, s: Record<string, ParamValue>) => add(lever, n.id, near, { nodes: { [n.id]: s } });
-        if (!behind) break;
+        if (behind < 2) break;
         if (p.policy === 'round_robin' || p.policy === 'random') lb('leastBusy', { policy: 'least_conn' });
         if (p.outlier === 'off') lb('outlier', { outlier: 'on' });
         if (p.healthCheck !== 'deep') lb('deepCheck', { healthCheck: 'deep' });

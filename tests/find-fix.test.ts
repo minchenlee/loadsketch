@@ -6,7 +6,7 @@ import { Simulation } from '../src/engine/index.ts';
 import { CONFIRM_SEEDS, LEVERS, applyFix, candidates, compareRuns, goalOf, mergePatches, outcomeOf, rank, searchFixes, type Outcome, type Tried } from '../src/learn/fix.ts';
 import type { RunData } from '../src/learn/metrics.ts';
 import { parseDesign, type Design, type Scenario } from '../src/schema/design.ts';
-import { design, scenario } from './helpers.ts';
+import { design, scenario, type NodeSpec } from './helpers.ts';
 
 const out = (o: Partial<Outcome> = {}): Outcome => {
   const x = { failed: 0, lost: 0, backlog: 0, stale: 0, degraded: 0, p99: 100, healthyFromS: 0, costPerMonth: 100, hot: {}, ...o };
@@ -52,6 +52,19 @@ describe('what is tried', () => {
   });
   it('no fallback for a database: a write that did not happen is not an answer', () => {
     expect(list.some((c) => c.lever === 'fallback')).toBe(false);
+  });
+  it('a load balancer over several services of one instance each: its remedies are tried', () => {
+    const pair = (n: number) => {
+      const ids = Array.from({ length: n }, (_, i) => `api${i + 1}`);
+      const d = design(
+        [['users', 'client'], ['lb', 'load_balancer'], ...ids.map((id) => [id, 'service', { instances: 1, concurrency: 4, serviceMs: { mean: 20, cv: 0 } }] as NodeSpec)],
+        [['users', 'lb'], ...ids.map((id) => ['lb', id] as [string, string])],
+      );
+      return candidates(d, load, go(d, load).result).list.map((c) => c.id);
+    };
+    expect(pair(2)).toEqual(expect.arrayContaining(['leastBusy@lb', 'outlier@lb', 'deepCheck@lb']));
+    // one instance in all: there is nothing to choose between
+    expect(pair(1).filter((id) => id.endsWith('@lb'))).toEqual([]);
   });
   it('a big design: the limit holds, and what was left out is counted', () => {
     const r = candidates(busy, load, run.result, 5);
