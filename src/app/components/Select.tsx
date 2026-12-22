@@ -159,7 +159,7 @@ export function Select<T>({ value, options, onChange, placeholder, disabled, cla
                 onPointerDown={(e) => e.preventDefault()}
                 onClick={() => pick(i)}
               >
-                <Check size={13} className="shrink-0" style={{ visibility: i === cur ? 'visible' : 'hidden', color: 'var(--accent)' }} />
+                <Check size={13} className="shrink-0" style={{ visibility: i === cur ? 'visible' : 'hidden', color: 'var(--accent-ink)' }} />
                 <span className="min-w-0 flex-1">
                   {o.label}
                   {o.hint && <span className="faint block text-[13px] leading-snug">{o.hint}</span>}

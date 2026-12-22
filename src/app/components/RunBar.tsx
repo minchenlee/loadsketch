@@ -7,7 +7,7 @@ import { apiTraffic, checkScenario, type Design, type Scenario } from '../../sch
 import { toDesign } from '../convert.ts';
 import { NumberField, Select, type Option } from './Select.tsx';
 import { t, tx } from '../../i18n/index.ts';
-import { LONG_RUN_S, fmtClock } from '../ui.ts';
+import { KEYS, LONG_RUN_S, fmtClock } from '../ui.ts';
 import { useCauseHidden } from './OnCall.tsx';
 import { presetOf } from '../presetName.ts';
 
@@ -102,7 +102,6 @@ export function RunBar() {
   const setSpeed = useApp((s) => s.setSpeed);
   const finish = useApp((s) => s.finish);
   const stop = useApp((s) => s.stop);
-  const error = useApp((s) => s.error);
   const active = status === 'running' || status === 'paused';
 
   const patch = (p: Partial<Scenario['traffic']>, top: Partial<Scenario> = {}) =>
@@ -127,7 +126,7 @@ export function RunBar() {
   return (
     <div className="sd-runbar panel flex h-11 shrink-0 items-center gap-2 overflow-hidden border-t px-3 whitespace-nowrap" role="toolbar" aria-label={t('Run')}>
       {!active ? (
-        <button className="btn btn-primary shrink-0" onClick={run} data-testid="run">
+        <button className="btn btn-primary shrink-0" onClick={run} title={t('Run ({key})', { key: KEYS.run })} data-testid="run">
           {status === 'done' ? <RotateCcw size={14} /> : <Play size={14} />}
           {status === 'done' ? t('Run again') : t('Run')}
         </button>
@@ -142,7 +141,7 @@ export function RunBar() {
             onClick={finish}
             disabled={finishing}
             aria-busy={finishing || undefined}
-            title={finishing ? t('Computing to the end…') : t('Skip the animation and compute to the end')}
+            title={finishing ? t('Computing to the end…') : `${t('Skip the animation and compute to the end')} (${KEYS.run})`}
             aria-label={finishing ? t('Skipping to end…') : t('Skip to end')}
             data-testid="skip-to-end"
           >
@@ -153,7 +152,7 @@ export function RunBar() {
           </button>
         </>
       )}
-      <span className="sd-dot" style={{ background: status === 'running' ? 'var(--ok)' : status === 'paused' ? 'var(--warn)' : status === 'done' ? 'var(--accent)' : undefined }} aria-hidden />
+      <span className="sd-dot sd-dot-state ml-1" data-status={status} aria-hidden />
       <Clock />
       <Sep />
       {/* on a phone the row breaks here: the controls above, the scenario below */}
@@ -170,9 +169,10 @@ export function RunBar() {
         data-testid="speed"
       />
       <Sep />
-      <span className="muted sd-desk shrink-0">{t('Scenario')}</span>
+      {/* a narrow bar gives this word's room to the scenario's name (the menu has its own label) */}
+      <span className="muted sd-desk hidden shrink-0 min-[1100px]:inline">{t('Scenario')}</span>
       <Select
-        className="sd-run-scenario w-[230px] min-w-[120px] shrink"
+        className="sd-run-scenario w-[290px] min-w-[120px] shrink"
         aria-label={t('Scenario')}
         value={presetName}
         placeholder={t(scenario.name || CUSTOM)}
@@ -203,7 +203,7 @@ export function RunBar() {
         </span>
       ) : (
       <Select
-        className="sd-desk w-[100px] shrink-0"
+        className="sd-desk w-[106px] shrink-0"
         aria-label={t('Read ratio')}
         value={scenario.traffic.readRatio ?? 0.9}
         placeholder={t('{p}% read', { p: Math.round((scenario.traffic.readRatio ?? 0.9) * 100) })}
@@ -214,7 +214,7 @@ export function RunBar() {
       />
       )}
       <Select
-        className="sd-desk w-[96px] shrink-0"
+        className="sd-desk w-[86px] shrink-0"
         aria-label={t('Duration')}
         value={scenario.durationS ?? 60}
         placeholder={t('{s} s', { s: scenario.durationS ?? 60 })}
@@ -238,11 +238,6 @@ export function RunBar() {
       >
         <TrendingUp size={14} /> <span className="sd-desk">{t('Find limit')}</span>
       </button>
-      {error && (
-        <span className="sd-run-error ml-auto min-w-0 truncate text-[14px]" style={{ color: 'var(--bad-ink)' }} title={error}>
-          {error}
-        </span>
-      )}
     </div>
   );
 }

@@ -1,41 +1,39 @@
 import { useRef } from 'react';
-import { useReactFlow } from '@xyflow/react';
-import { Download, FileInput, X } from 'lucide-react';
+import { Download, FileInput, Search, X } from 'lucide-react';
 import { CATEGORY_LABEL, CUSTOM_KIND, KINDS, KIND_NAMES } from '../../schema/kinds.ts';
 import { useConstraints } from './Constraints.tsx';
 import { useOnCall } from './OnCall.tsx';
 import { useApp } from '../store.ts';
-import { CATEGORY_COLOR, CATEGORY_ORDER, ICONS, iconOf } from '../ui.ts';
+import { CATEGORY_COLOR, CATEGORY_ORDER, ICONS, KEYS, iconOf } from '../ui.ts';
 import { DRAG_MIME, PRESET_MIME } from './Canvas.tsx';
+import { useAdd } from './useAdd.ts';
+import { openFind } from '../actions.ts';
 import { MAX_PRESETS, parsePresetFile, presetFile, usePresets, type Preset } from '../presets.ts';
-import { NODE_W } from './ComponentNode.tsx';
 import { t } from '../../i18n/index.ts';
 
 export function Palette() {
-  const addNode = useApp((s) => s.addNode);
-  const { screenToFlowPosition } = useReactFlow();
+  const add = useAdd();
   // a practice problem is open: a custom service is not allowed there (Q20), so it is not offered
   const problem = useConstraints((s) => s.id !== null);
   const incident = useOnCall((s) => s.id !== null);
   const practice = problem || incident;
-  /** A component in the middle of the canvas, a little off so a few clicks do not stack them. */
-  const addAtCenter = (kind: string, init?: { label?: string; params?: Preset['params'] }) => {
-    const el = document.querySelector('.react-flow')?.getBoundingClientRect();
-    const p = el ? screenToFlowPosition({ x: el.left + el.width / 2, y: el.top + el.height / 2 }) : { x: 0, y: 0 };
-    addNode(kind, p.x - NODE_W / 2 + (Math.random() - 0.5) * 60, p.y - 24 + (Math.random() - 0.5) * 60, init);
-  };
   return (
     <aside className="panel flex w-[232px] shrink-0 flex-col overflow-y-auto border-r" aria-label={t('Component')}>
-      <div className="px-3 pt-3 pb-1">
+      <div className="px-3.5 pt-3 pb-1">
         <div className="text-[15px] font-semibold">{t('Component')}</div>
-        <div className="faint text-[13px]">{t('Drag onto the canvas, or click to add it in the middle.')}</div>
+        <div className="faint mt-0.5 text-[13px] leading-snug">{t('Click to add it, connected to the selected component. Or drag it onto the canvas.')}</div>
+        <button className="field mt-2 flex w-full cursor-pointer items-center gap-2 text-left" onClick={() => openFind()} data-testid="find-open">
+          <Search size={14} className="faint shrink-0" />
+          <span className="faint flex-1 truncate">{t('Find anything')}</span>
+          <kbd className="faint sd-desk shrink-0 font-sans text-[13px]">{KEYS.find}</kbd>
+        </button>
       </div>
       {CATEGORY_ORDER.map((cat) => {
         const kinds = KIND_NAMES.filter((k) => KINDS[k].category === cat && !(practice && k === CUSTOM_KIND));
         if (!kinds.length) return null;
         return (
-          <div key={cat} className="px-2 pt-2">
-            <div className="faint px-1.5 pb-1 text-[13px] font-medium tracking-wide">{t(CATEGORY_LABEL[cat])}</div>
+          <div key={cat} className="px-2 pt-3">
+            <div className="sd-group-label px-1.5 pb-1">{t(CATEGORY_LABEL[cat])}</div>
             {kinds.map((k) => {
               const spec = KINDS[k];
               const Icon = ICONS[spec.icon];
@@ -47,7 +45,7 @@ export function Palette() {
                     e.dataTransfer.setData(DRAG_MIME, k);
                     e.dataTransfer.effectAllowed = 'move';
                   }}
-                  onClick={() => addAtCenter(k)}
+                  onClick={() => add(k)}
                   title={t(spec.summary)}
                   className="sd-pal flex w-full cursor-grab items-center gap-2 rounded-md px-1.5 py-1 text-left hover:bg-[var(--panel-2)] active:cursor-grabbing"
                   data-kind={k}
@@ -62,9 +60,9 @@ export function Palette() {
           </div>
         );
       })}
-      <PresetList practice={practice} add={(p) => addAtCenter(p.kind, { label: p.name, params: p.params })} />
-      <div className="faint mt-auto px-3 py-3 text-[13px] leading-relaxed">
-        {t('Drag from the dot on the right of a node to the dot on the left of another node to make a call. Select it and press Delete to remove it.')}
+      <PresetList practice={practice} add={(p) => add(p.kind, { label: p.name, params: p.params })} />
+      <div className="faint mt-auto px-3.5 py-3 text-[13px] leading-relaxed">
+        {t('Drag from the dot on the right of a node to another node to make a call, or let go over empty space to pick a new component. Select a part and press Delete to remove it.')}
       </div>
     </aside>
   );
@@ -107,11 +105,11 @@ function PresetList({ practice, add }: { practice: boolean; add: (p: Preset) => 
   return (
     <div className="px-2 pt-3" data-testid="presets">
       <div className="flex items-center gap-1 px-1.5 pb-1">
-        <div className="faint flex-1 text-[13px] font-medium tracking-wide">{t('My presets')}</div>
-        <button className="btn px-1.5 py-0.5" onClick={exportAll} disabled={!all.length} title={t('Save all presets to one file')} aria-label={t('Export presets')} data-testid="presets-export">
+        <div className="sd-group-label flex-1">{t('My presets')}</div>
+        <button className="btn btn-quiet px-1.5 py-0.5" onClick={exportAll} disabled={!all.length} title={t('Save all presets to one file')} aria-label={t('Export presets')} data-testid="presets-export">
           <Download size={13} />
         </button>
-        <button className="btn px-1.5 py-0.5" onClick={() => file.current?.click()} title={t('Add presets from a file')} aria-label={t('Import presets')} data-testid="presets-import">
+        <button className="btn btn-quiet px-1.5 py-0.5" onClick={() => file.current?.click()} title={t('Add presets from a file')} aria-label={t('Import presets')} data-testid="presets-import">
           <FileInput size={13} />
         </button>
         <input

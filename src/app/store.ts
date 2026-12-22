@@ -36,6 +36,9 @@ import { VERSIONS_KEY, loadVersions, newId, sameRun, summarize, updateVersions, 
 import { seriesOf, type CompareItem } from './compare.ts';
 import { curves } from './curves.ts';
 import type { LimitMark } from './findLimit.ts';
+import type { Draft } from './drafts.ts';
+import { freeSpot } from './place.ts';
+import type { RunData } from '../learn/metrics.ts';
 
 /** localStorage, or undefined where it is blocked (private mode in some browsers). */
 function storage(): Storage | undefined {
@@ -129,6 +132,8 @@ export interface AppState {
   timeline: TimelineEvent[];
   result: SimResult | null;
   error: string | null;
+  /** The error is about the design or the scenario as it was at a run: a change to it clears the error. `at` is the part to look at. */
+  errorOf: { what: 'design' | 'scenario'; at: Selection } | null;
   /** A cache was just connected straight to a store: that edge shows what read-through means, once. */
   throughHint: string | null;
   theme: 'light' | 'dark';
@@ -196,8 +201,21 @@ export interface AppState {
   openLimit: () => void;
   closeLimit: () => void;
   setLimit: (m: LimitMark | null) => void;
+  /** The "find a fix" panel is open, on this finished run (src/learn/fix.ts). It and the limit panel
+   *  use the same place: opening one closes the other. */
+  fixOpen: boolean;
+  /** Goes up with every search started: the panel starts afresh for each one. */
+  fixKey: number;
+  fixRun: RunData | null;
+  /** Search for a fix of the run on screen (the panel opens on it). */
+  openFix: () => void;
+  closeFix: () => void;
+  /** Gives the canvas the settings of `d`, a changed copy of the design on it (same components and calls): one undo step. */
+  applySettings: (d: Design) => void;
 
   load: (d: Design, origin?: () => Design) => void;
+  /** Puts back a design that was being edited (drafts.ts): it still counts as not saved to a file. */
+  loadDraft: (d: Draft) => void;
   /** Load a design from `loadsketch import terraform` (in the browser) with its checks. */
   loadImport: (file: string, d: Design, findings: Finding[]) => void;
   loadExample: (name: string) => void;
@@ -206,8 +224,10 @@ export interface AppState {
   onNodesChange: (c: NodeChange<SdNode>[]) => void;
   onEdgesChange: (c: EdgeChange<SdEdge>[]) => void;
   onConnect: (c: Connection) => void;
-  /** A new component; `init` gives it a name and settings (a preset, M8). */
-  addNode: (kind: string, x: number, y: number, init?: { label?: string; params?: DesignNode['params'] }) => void;
+  /** A new component; `init` gives it a name and settings (a preset, M8). `link` connects it: `from` calls it, or it calls `to`. One undo step. */
+  addNode: (kind: string, x: number, y: number, init?: { label?: string; params?: DesignNode['params'] }, link?: { from?: string; to?: string }) => void;
+  /** Copies the selected components, with the calls between them, next to the originals. */
+  duplicate: () => void;
   select: (s: Selection) => void;
   /** Selects a part and shows it selected on the canvas (select alone follows the canvas). */
   focus: (s: Selection) => void;
@@ -304,6 +324,10 @@ function loadPanels(): Panels {
 export const UNTITLED = tx('Untitled design');
 const empty: Design = { schema: DESIGN_SCHEMA, name: t(UNTITLED), nodes: [], edges: [] };
 
+/** The settings that differ from `a` in `b`. */
+const changed = (a: object = {}, b: object = {}): Record<string, unknown> =>
+  Object.fromEntries(Object.entries(b).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify((a as Record<string, unknown>)[k])));
+
 function withIssues(doc: Design, nodes: SdNode[], edges: SdEdge[]) {
   return { issues: checkDesign(toDesign(doc, nodes, edges)) };
 }
@@ -357,6 +381,7 @@ export const useApp = create<AppState>((set, get) => {
   timeline: [],
   result: null,
   error: null,
+  errorOf: null,
   throughHint: null,
   theme: document.documentElement.classList.contains('dark') ? 'dark' : 'light',
   lang: getLang(),
@@ -389,9 +414,40 @@ export const useApp = create<AppState>((set, get) => {
   limitOpen: false,
   limitKey: 0,
   limit: null,
-  openLimit: () => set({ limitOpen: true, limitKey: get().limitKey + 1, limit: null }),
+  openLimit: () => set({ limitOpen: true, fixOpen: false, limitKey: get().limitKey + 1, limit: null }),
   closeLimit: () => set({ limitOpen: false }),
   setLimit: (limit) => set({ limit }),
+  fixOpen: false,
+  fixKey: 0,
+  fixRun: null,
+  openFix: () => {
+    const { ran, result, windows, status } = get();
+    if (!ran || !result || status !== 'done') return;
+    set({ fixOpen: true, fixKey: get().fixKey + 1, fixRun: { ...ran, result, windows }, limitOpen: false, limit: null });
+  },
+  closeFix: () => set({ fixOpen: false }),
+  applySettings: (d) => {
+    record();
+    const node = new Map(d.nodes.map((n) => [n.id, n]));
+    const edge = new Map(d.edges.map((e) => [edgeId(e), e]));
+    const nodes = get().nodes.map((n) => {
+      const to = node.get(n.id);
+      if (!to || JSON.stringify(to.params) === JSON.stringify(n.data.node.params)) return n;
+      const was = n.data.node;
+      const next: DesignNode = { ...was, params: structuredClone(to.params) };
+      if (was.source) next.source = { ...was.source, params: editedSources(was.source.params, changed(was.params, to.params)) };
+      return { ...n, data: { node: next } };
+    });
+    const edges = get().edges.map((e) => {
+      const to = edge.get(e.id);
+      const was = e.data!.edge;
+      if (!to || JSON.stringify(to) === JSON.stringify(was)) return e;
+      const next: DesignEdge = structuredClone(to);
+      if (was.source) next.source = { ...was.source, params: editedSources(was.source.params, changed({ ...was }, { ...to })) };
+      return { ...e, data: { edge: next } };
+    });
+    set({ nodes, edges, dirty: true, ...withIssues(get().doc, nodes, edges) });
+  },
 
   load: (d, origin) => {
     get().stop();
@@ -402,11 +458,18 @@ export const useApp = create<AppState>((set, get) => {
     // A loaded design ends the last error; a scenario made for the old design (an event on a node this
     // one does not have) would stop every run, so it goes back to the default.
     const fits = (() => { const v = parseDesign(d); return !v.ok || parseScenario(get().scenario, v.value).ok; })();
-    set({ past: [], future: [], doc: d, nodes, edges, selected: null, throughHint: null, dirty: false, example: null, origin: origin ?? null, loads: get().loads + 1, result: null, windows: [], timeline: [], tView: 0, ran: null, guesses: {}, guessesLogged: false, loggedGuesses: [], error: null, ...(fits ? {} : { scenario: defaultScenario() }), ...withIssues(d, nodes, edges) });
+    set({ past: [], future: [], doc: d, nodes, edges, selected: null, fixOpen: false, throughHint: null, dirty: false, example: null, origin: origin ?? null, loads: get().loads + 1, result: null, windows: [], timeline: [], tView: 0, ran: null, guesses: {}, guessesLogged: false, loggedGuesses: [], error: null, ...(fits ? {} : { scenario: defaultScenario() }), ...withIssues(d, nodes, edges) });
   },
   loadImport: (file, d, findings) => {
     get().load(d);
     set({ imported: { file, loads: get().loads, findings } });
+  },
+  loadDraft: (d) => {
+    // an example's text is built again for a language change, as when it was opened
+    const ex = d.example ? EXAMPLES[d.example] : undefined;
+    get().load(d.design, ex && (() => localizeDesign(structuredClone(ex))));
+    savedRev = -1;
+    set({ dirty: true, example: ex ? d.example! : null, scenario: d.scenario });
   },
   loadExample: (name) => {
     const d = EXAMPLES[name];
@@ -457,7 +520,7 @@ export const useApp = create<AppState>((set, get) => {
     const through = kind(e.from) === 'cache' && STORE_KINDS.has(kind(e.to));
     set({ edges, dirty: true, selected: { type: 'edge', id }, ...(through ? { throughHint: id } : {}), ...withIssues(get().doc, get().nodes, edges) });
   },
-  addNode: (kind, x, y, init) => {
+  addNode: (kind, x, y, init, link) => {
     const spec = KINDS[kind];
     if (!spec) return;
     const id = freshId(kind, new Set(get().nodes.map((n) => n.id)));
@@ -467,7 +530,43 @@ export const useApp = create<AppState>((set, get) => {
     if (init?.label) node.label = init.label;
     if (init?.params && Object.keys(init.params).length) node.params = structuredClone(init.params);
     const nodes = [...get().nodes.map((n) => ({ ...n, selected: false })), { id, type: 'component' as const, position: { x: node.pos[0], y: node.pos[1] }, data: { node }, selected: true }];
-    set({ nodes, dirty: true, selected: { type: 'node', id }, ...withIssues(get().doc, nodes, get().edges) });
+    let { edges } = get();
+    const e: DesignEdge | null = link?.from ? { from: link.from, to: id } : link?.to ? { from: id, to: link.to } : null;
+    if (e) {
+      markNew('edge', edgeId(e));
+      edges = [...edges, { id: edgeId(e), type: 'flow' as const, source: e.from, target: e.to, data: { edge: e } }];
+    }
+    set({ nodes, edges, dirty: true, selected: { type: 'node', id }, ...withIssues(get().doc, nodes, edges) });
+  },
+  duplicate: () => {
+    const { nodes, edges, selected } = get();
+    const from = nodes.filter((n) => n.selected || (selected?.type === 'node' && selected.id === n.id));
+    if (!from.length) return;
+    record();
+    const taken = new Set(nodes.map((n) => n.id));
+    // all copies move by the same step, the one that finds the first of them a free place
+    const first = from[0].position;
+    const at = nodes.map((n) => n.position);
+    const spot = freeSpot({ x: first.x, y: first.y + 150 }, at);
+    const to = new Map<string, string>();
+    const copies = from.map((n): SdNode => {
+      const id = freshId(n.data.node.kind, taken);
+      taken.add(id);
+      to.set(n.id, id);
+      markNew('node', id);
+      const position = { x: Math.round(n.position.x + spot.x - first.x), y: Math.round(n.position.y + spot.y - first.y) };
+      const { source: _, ...node } = structuredClone(n.data.node);
+      return { id, type: 'component' as const, position, data: { node: { ...node, id, pos: [position.x, position.y] } }, selected: true };
+    });
+    const lines = edges.filter((e) => to.has(e.source) && to.has(e.target)).map((e): SdEdge => {
+      const { source: _, ...edge } = structuredClone(e.data!.edge);
+      const copy: DesignEdge = { ...edge, from: to.get(e.source)!, to: to.get(e.target)! };
+      markNew('edge', edgeId(copy));
+      return { id: edgeId(copy), type: 'flow' as const, source: copy.from, target: copy.to, data: { edge: copy } };
+    });
+    const all = [...nodes.map((n) => (n.selected ? { ...n, selected: false } : n)), ...copies];
+    const calls = [...edges.map((e) => (e.selected ? { ...e, selected: false } : e)), ...lines];
+    set({ nodes: all, edges: calls, dirty: true, selected: { type: 'node', id: copies[0].id }, ...withIssues(get().doc, all, calls) });
   },
   select: (s) => set({ selected: s }),
   focus: (s) =>
@@ -541,12 +640,17 @@ export const useApp = create<AppState>((set, get) => {
     const d = get().design();
     const r = parseDesign(d);
     if (!r.ok) {
-      set({ issues: r.issues, error: t('The design has errors. Fix them first (see the checks on the right).') });
+      // say what is wrong, not that something is
+      const first = r.issues.find((i) => i.level === 'error') ?? r.issues[0];
+      const at: Selection = first?.edge ? { type: 'edge', id: first.edge } : first?.node ? { type: 'node', id: first.node } : null;
+      set({ issues: r.issues, error: t('Cannot run yet: {why}', { why: first?.message ?? t('Bad format') }), errorOf: { what: 'design', at } });
       return;
     }
     // the scenario editor can produce values the engine must not run (a pause as long as its period)
-    if (!parseScenario(get().scenario, r.value).ok) {
-      set({ error: t('The scenario has errors. Fix them before you run (see the checks in the Scenario tab).') });
+    const sc = parseScenario(get().scenario, r.value);
+    if (!sc.ok) {
+      const first = sc.issues.find((i) => i.level === 'error') ?? sc.issues[0];
+      set({ error: t('Cannot run yet: {why}', { why: first?.message ?? t('Bad format') }), errorOf: { what: 'scenario', at: null } });
       return;
     }
     resetLive();
@@ -867,4 +971,14 @@ connect((m) => {
 // moving a card does not) clears the limit search's marks: they were found for the design before.
 useApp.subscribe((s, prev) => {
   if (s.limit && s.issues !== prev.issues) useApp.setState({ limit: null });
+});
+
+// an error about the design or the scenario is over once that is changed; the next run checks again.
+// Any other error put in its place is not about them.
+useApp.subscribe((s, prev) => {
+  if (!s.errorOf) return;
+  if (!s.error || (s.error !== prev.error && s.errorOf === prev.errorOf)) return useApp.setState({ errorOf: null });
+  if (s.errorOf !== prev.errorOf) return;
+  // a scenario can also go wrong because of the design: an event on a part that is gone
+  if (s.issues !== prev.issues || (s.errorOf.what === 'scenario' && s.scenario !== prev.scenario)) useApp.setState({ error: null, errorOf: null });
 });

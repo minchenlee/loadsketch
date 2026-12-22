@@ -49,19 +49,18 @@ export function SlaSummary() {
   if (!s) return null;
   const color = s.met ? 'var(--ok-ink)' : 'var(--bad-ink)';
   return (
-    <div className="card mt-2 px-2 py-1.5 text-[14px] leading-snug" data-testid="sla-summary">
+    <div className="card mt-2 px-2.5 py-2 text-[14px] leading-snug" data-testid="sla-summary">
       <div className="flex items-baseline gap-1.5">
         <span className="muted text-[13px]">{t('Availability')}</span>
         <span className="num text-[16px] font-semibold" style={{ color }}>
           {fmtAvail(s.availability!)}
         </span>
-        <span className="faint num text-[13px]">{ninesText(s)}</span>
-        <span className="ml-auto text-[13px]" style={{ color }}>
+        <span className="sd-verdict ml-auto" data-ok={s.met} style={{ color }}>
           {verdict(s, slo)}
         </span>
       </div>
-      <div className="faint text-[13px]">
-        {t('Error budget used: {used}, same as {down} of downtime a month', { used: usedText(s), down: downtimeText(s.downtimeMinPerMonth) })}
+      <div className="faint mt-0.5 text-[12.5px]">
+        {ninesText(s)} · {t('Error budget used: {used}, same as {down} of downtime a month', { used: usedText(s), down: downtimeText(s.downtimeMinPerMonth) })}
       </div>
     </div>
   );

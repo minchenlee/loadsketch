@@ -682,7 +682,7 @@ test('undo review fixes', async ({ page }) => {
   expect((await st()).dirty).toBe(true);
   await page.evaluate(() => (window as unknown as { __loadsketch: { getState(): St } }).__loadsketch.getState().undo());
   expect((await st()).dirty).toBe(false);
-  await expect(page.getByText('未儲存')).toHaveCount(0);
+  await expect(page.getByTestId('kept')).toHaveCount(0);
   // a language change drops the history (it holds text in the old language)
   await page.evaluate(() => (window as unknown as { __loadsketch: { getState(): St } }).__loadsketch.getState().updateNode('api', { params: { instances: 8 } }));
   expect((await st()).past).toBe(1);
@@ -707,7 +707,7 @@ test('undo after a save: only the saved canvas is clean', async ({ page }) => {
   expect(await dirty()).toBe(false);
   await act('undo');
   expect(await dirty()).toBe(true);
-  await expect(page.getByText('未儲存')).toBeVisible();
+  await expect(page.getByTestId('kept')).toHaveText('已保留在瀏覽器');
   await act('redo');
   expect(await dirty()).toBe(false);
   // an edit of the same field right after the save is its own step: undo comes back to the saved canvas
@@ -1487,6 +1487,18 @@ test('share link: the design and the scenario open from the URL alone', async ({
   await expect(other.getByText(/打不開分享連結/)).toBeVisible();
   await other.close();
   expect(errors).toEqual([]);
+});
+
+test('a 1440 px window shows the three charts whole: no time axis cut off by a long title, none past the edge', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/app/?example=three-tier&lang=en');
+  const row = (await page.getByTestId('charts').boundingBox())!;
+  for (const id of ['chart-traffic', 'chart-latency', 'chart-util']) {
+    const card = (await page.getByTestId(id).boundingBox())!;
+    const plot = (await page.getByTestId(id).locator('.u-wrap').boundingBox())!;
+    expect(plot.y + plot.height, `${id}: the time axis is inside the card`).toBeLessThanOrEqual(card.y + card.height);
+    expect(card.x + card.width, `${id}: inside the row`).toBeLessThanOrEqual(row.x + row.width + 1);
+  }
 });
 
 test('metrics charts keep their width and scroll sideways; the right panel can be resized', async ({ page }) => {

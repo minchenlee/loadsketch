@@ -63,7 +63,7 @@ export function PasteDesign({ onClose }: { onClose: () => void }) {
         <div className="flex shrink-0 items-center gap-3 border-b border-[var(--line)] px-4 py-3">
           <ClipboardPaste size={18} className="muted" />
           <div className="text-[16px] font-semibold">{t('Paste design JSON')}</div>
-          <button className="btn ml-auto" onClick={close} aria-label={t('Close')}>
+          <button className="btn btn-quiet ml-auto" onClick={close} aria-label={t('Close')}>
             <X size={16} />
           </button>
         </div>
@@ -180,7 +180,7 @@ export function PasteDesign({ onClose }: { onClose: () => void }) {
           </div>
         </div>
         <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-[var(--line)] px-4 py-3">
-          {dirty && result?.ok && <span className="faint mr-auto text-[13px]" data-testid="paste-design-unsaved">{t('The changes on the canvas are not saved: after replacing, they are gone.')}</span>}
+          {dirty && result?.ok && <span className="faint mr-auto text-[13px]" data-testid="paste-design-unsaved">{t('The design on the canvas is not saved to a file: after replacing, find it under the recent designs in the file menu.')}</span>}
           <button className="btn" onClick={close}>
             {t('Cancel')}
           </button>

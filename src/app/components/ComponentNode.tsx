@@ -234,7 +234,8 @@ export const ComponentNode = memo(function ComponentNode({ data }: NodeProps<SdN
           {Icon && <Icon size={20} strokeWidth={1.9} />}
         </div>
         <div className="min-w-0 flex-1">
-          <div className="flex items-baseline gap-1.5">
+          {/* the title leaves room for the expand button; the line under it uses the whole width */}
+          <div className={`flex items-baseline gap-1.5${stacked ? ' pr-4' : ''}`}>
             <span className="truncate text-[14px] font-semibold">{n.label ?? t(spec.label)}</span>
             {stacked && (
               <span className="faint num shrink-0 text-[12px]" title={autoMin !== null ? t('Autoscaling: min {min} instances, max {max} instances', { min: autoMin, max: count }) : undefined}>
@@ -253,7 +254,7 @@ export const ComponentNode = memo(function ComponentNode({ data }: NodeProps<SdN
         </div>
         {stacked && (
           <button
-            className="nodrag faint -mr-1 flex h-6 w-6 shrink-0 items-center justify-center self-start rounded-md hover:bg-[var(--panel-2)] hover:text-[var(--ink)]"
+            className="nodrag faint absolute top-1.5 right-1.5 flex h-6 w-6 items-center justify-center rounded-md hover:bg-[var(--panel-2)] hover:text-[var(--ink)]"
             onClick={(e) => {
               e.stopPropagation();
               toggle(n.id);

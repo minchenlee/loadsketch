@@ -20,7 +20,7 @@ export function PracticeDialog({ onClose }: { onClose: () => void }) {
           <Dumbbell size={18} className="muted shrink-0" />
           <div className="shrink-0 whitespace-nowrap text-[16px] font-semibold">{t('Practice')}</div>
           <div className="sd-dialog-sub muted text-[13px]">{t('Pick one to start: it loads on the canvas, and its goals show at the top right of the canvas.')}</div>
-          <button className="btn ml-auto" onClick={close} aria-label={t('Close')} autoFocus>
+          <button className="btn btn-quiet ml-auto px-1.5" onClick={close} aria-label={t('Close')} autoFocus>
             <X size={16} />
           </button>
         </div>
