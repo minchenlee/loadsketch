@@ -403,7 +403,14 @@ function Footer() {
       </div>
       <div className="site-foot-row">
         <span {...part(-2, 10, -1)} className="site-foot-part faint">
-          {t('MIT license. The examples are simplified models, not any company\'s real architecture.')}
+          {t('MIT license. The examples are simplified models, not any company\'s real architecture.')}{' '}
+          <a className="muted hover:underline whitespace-nowrap" href="https://mclee.dev">
+            by mclee.dev
+          </a>
+          {' · '}
+          <a className="muted hover:underline whitespace-nowrap" href="https://mclee.dev/#work">
+            {t('More apps')}
+          </a>
         </span>
         <span className="flex-1" />
         {link('GitHub', REPO, 7, 18)}
